@@ -29,6 +29,7 @@ import { OrderCreatedEvent } from './events/order-created.event';
 import { OrderStatusUpdatedEvent } from './events/order-status-updated.event';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { OrderStatus } from 'src/shared/enum/enum.type';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @Injectable()
 export class OrderService {
@@ -111,39 +112,41 @@ export class OrderService {
 
     if (isGuest) {
       if (!createOrderDto.guestEmail) {
-        throw new BadRequestException('Email is required for guest checkout.');
+        throw new BadRequestException(
+          apiError(ErrorCode.ORDER_GUEST_EMAIL_REQUIRED),
+        );
       }
       if (!createOrderDto.guestFirstName) {
         throw new BadRequestException(
-          'First name is required for guest checkout.',
+          apiError(ErrorCode.ORDER_GUEST_FIRST_NAME_REQUIRED),
         );
       }
       if (!createOrderDto.guestLastName) {
         throw new BadRequestException(
-          'Last name is required for guest checkout.',
+          apiError(ErrorCode.ORDER_GUEST_LAST_NAME_REQUIRED),
         );
       }
       if (createOrderDto.addressId) {
         throw new BadRequestException(
-          'Guests cannot use saved addresses. Please provide a manualAddress.',
+          apiError(ErrorCode.ORDER_GUEST_NO_SAVED_ADDRESS),
         );
       }
       if (createOrderDto.phoneNumberId) {
         throw new BadRequestException(
-          'Guests cannot use saved phone numbers. Please provide a phone number.',
+          apiError(ErrorCode.ORDER_GUEST_NO_SAVED_PHONE),
         );
       }
     }
 
     if (!createOrderDto.addressId && !createOrderDto.manualAddress) {
       throw new BadRequestException(
-        'An address is required. Provide addressId or manualAddress.',
+        apiError(ErrorCode.ORDER_ADDRESS_REQUIRED),
       );
     }
 
     if (createOrderDto.addressId && createOrderDto.manualAddress) {
       throw new BadRequestException(
-        'Provide either addressId or manualAddress, not both.',
+        apiError(ErrorCode.ORDER_ADDRESS_CONFLICT),
       );
     }
 
@@ -152,13 +155,13 @@ export class OrderService {
 
     if (!createOrderDto.phoneNumberId && !manualPhoneNumber) {
       throw new BadRequestException(
-        'A phone number is required. Provide phoneNumberId or phoneNumber.',
+        apiError(ErrorCode.ORDER_PHONE_REQUIRED),
       );
     }
 
     if (createOrderDto.phoneNumberId && manualPhoneNumber) {
       throw new BadRequestException(
-        'Provide either phoneNumberId or a manual phoneNumber, not both.',
+        apiError(ErrorCode.ORDER_PHONE_CONFLICT),
       );
     }
 
@@ -186,7 +189,7 @@ export class OrderService {
           where: { id: createOrderDto.addressId, user: { id: userId } },
         });
         if (!address) {
-          throw new NotFoundException('Adresse non trouvée.');
+          throw new NotFoundException(apiError(ErrorCode.ADDRESS_NOT_FOUND));
         }
         street = address.street;
         streetNumber = address.streetNumber;
@@ -210,7 +213,7 @@ export class OrderService {
           },
         );
         if (!savedPhoneNumber) {
-          throw new NotFoundException('Numéro de téléphone non trouvé.');
+          throw new NotFoundException(apiError(ErrorCode.PHONE_NOT_FOUND));
         }
         phoneNumber = savedPhoneNumber.phoneNumber;
       } else {
@@ -230,13 +233,19 @@ export class OrderService {
 
         if (!variant) {
           throw new NotFoundException(
-            `Product variant with ID "${item.productVariantId}" not found.`,
+            apiError(ErrorCode.ORDER_VARIANT_NOT_FOUND, {
+              id: item.productVariantId,
+            }),
           );
         }
 
         if (variant.stock < item.quantity) {
           throw new BadRequestException(
-            `Insufficient stock for variant "${variant.size}". Available: ${variant.stock}, requested: ${item.quantity}.`,
+            apiError(ErrorCode.ORDER_INSUFFICIENT_STOCK, {
+              size: variant.size,
+              available: variant.stock,
+              requested: item.quantity,
+            }),
           );
         }
 
@@ -382,7 +391,7 @@ export class OrderService {
       });
     if (!variant) {
       throw new NotFoundException(
-        'This product option is no longer available.',
+        apiError(ErrorCode.ORDER_OPTION_UNAVAILABLE),
       );
     }
 
@@ -395,7 +404,7 @@ export class OrderService {
   // @desc Get the minimal status for a guest order using its private bearer token
   async getGuestOrderTracking(token: string) {
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
-      throw new NotFoundException('Tracking link is invalid or expired.');
+      throw new NotFoundException(apiError(ErrorCode.ORDER_TRACKING_INVALID));
     }
 
     const tokenHash = createHash('sha256').update(token).digest('hex');
@@ -418,7 +427,7 @@ export class OrderService {
       .getOne();
 
     if (!order) {
-      throw new NotFoundException('Tracking link is invalid or expired.');
+      throw new NotFoundException(apiError(ErrorCode.ORDER_TRACKING_INVALID));
     }
 
     return {
@@ -530,7 +539,9 @@ export class OrderService {
       .getOne();
 
     if (!order) {
-      throw new NotFoundException(`Order with ID "${orderId}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.ORDER_NOT_FOUND, { id: orderId }),
+      );
     }
 
     await this.attachOrderProductTranslations([order]);
@@ -552,7 +563,9 @@ export class OrderService {
       .getOne();
 
     if (!order) {
-      throw new NotFoundException(`Order with ID "${orderId}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.ORDER_NOT_FOUND, { id: orderId }),
+      );
     }
 
     order.status = dto.status;
@@ -580,7 +593,7 @@ export class OrderService {
       .getMany();
 
     if (orders.length === 0) {
-      throw new NotFoundException('No orders found with the provided IDs.');
+      throw new NotFoundException(apiError(ErrorCode.ORDER_NONE_FOUND));
     }
 
     for (const order of orders) {
@@ -644,11 +657,13 @@ export class OrderService {
       .getOne();
 
     if (!order) {
-      throw new NotFoundException(`Order with ID "${orderId}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.ORDER_NOT_FOUND, { id: orderId }),
+      );
     }
 
     if (order.status !== 'PENDING') {
-      throw new BadRequestException('Only pending orders can be cancelled.');
+      throw new BadRequestException(apiError(ErrorCode.ORDER_NOT_PENDING));
     }
 
     const queryRunner = this._dataSource.createQueryRunner();

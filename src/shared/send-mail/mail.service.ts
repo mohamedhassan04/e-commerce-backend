@@ -20,6 +20,7 @@ import {
   getContactAdminEmailTemplate,
   ContactAdminEmailData,
 } from './templates/contact-admin';
+import { apiError, ErrorCode } from '../errors/error-codes';
 
 @Injectable()
 export class EmailService {
@@ -39,7 +40,7 @@ export class EmailService {
     } catch (error) {
       console.error('Error sending email:', error);
       throw new InternalServerErrorException(
-        "Error lors de l'envoi de l'email",
+        apiError(ErrorCode.EMAIL_SEND_FAILED),
       );
     }
   }
@@ -58,7 +59,7 @@ export class EmailService {
     } catch (error) {
       console.log(error);
       throw new InternalServerErrorException(
-        "Un probleme est survenu lors de l'envoi de l'email",
+        apiError(ErrorCode.EMAIL_SEND_FAILED),
       );
     }
   }
@@ -80,7 +81,7 @@ export class EmailService {
       });
     } catch (error) {
       throw new InternalServerErrorException(
-        "Un probleme est survenu lors de l'envoi de l'email",
+        apiError(ErrorCode.EMAIL_SEND_FAILED),
       );
     }
   }

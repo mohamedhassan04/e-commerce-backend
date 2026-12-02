@@ -10,6 +10,7 @@ import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { Category } from './entities/category.entity';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @Injectable()
 export class CategoryService {
@@ -31,7 +32,9 @@ export class CategoryService {
         HttpStatus: HttpStatus.CREATED,
       };
     } catch (error) {
-      throw new InternalServerErrorException('Failed to create category.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.CATEGORY_CREATE_FAILED),
+      );
     }
   }
 
@@ -52,7 +55,9 @@ export class CategoryService {
     const category = await this._categoryRepo.findOne({ where: { id } });
 
     if (!category) {
-      throw new NotFoundException(`Category with ID "${id}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.CATEGORY_NOT_FOUND, { id }),
+      );
     }
 
     const [translated] = await this._translationService.attach('category', [category]);
@@ -68,7 +73,9 @@ export class CategoryService {
     const category = await this._categoryRepo.findOne({ where: { id } });
 
     if (!category) {
-      throw new NotFoundException(`Category with ID "${id}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.CATEGORY_NOT_FOUND, { id }),
+      );
     }
 
     const { translations, ...fields } = updateCategoryDto;
@@ -86,7 +93,9 @@ export class CategoryService {
     const category = await this._categoryRepo.findOne({ where: { id } });
 
     if (!category) {
-      throw new NotFoundException(`Category with ID "${id}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.CATEGORY_NOT_FOUND, { id }),
+      );
     }
 
     await this._categoryRepo.remove(category);

@@ -2,7 +2,9 @@ import {
   Body,
   Controller,
   Get,
+  HttpException,
   HttpStatus,
+  InternalServerErrorException,
   Post,
   Request,
   Response,
@@ -17,6 +19,7 @@ import { CreateUserDto } from '../users/dto/create-user.dto';
 import { ConfigService } from '@nestjs/config';
 import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
 import { Throttle } from '@nestjs/throttler';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -64,11 +67,13 @@ export class AuthenticationController {
         success: true,
         message: 'Login successful',
       });
-    } catch (error: any) {
-      res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-        message: 'An error occurred during login',
-        error: error.message,
-      });
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.AUTH_LOGIN_FAILED),
+      );
     }
   }
 

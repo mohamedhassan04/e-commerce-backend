@@ -17,6 +17,7 @@ import { processHeroImage } from 'src/shared/sharp/image-processing';
 import { parseTranslations } from 'src/shared/utils/translations';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { ContentTranslation } from 'src/shared/node/content-translation.entity';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @Injectable()
 export class PromoSectionService {
@@ -42,7 +43,9 @@ export class PromoSectionService {
     if (value === '') return null;
     const parsed = new Date(value);
     if (isNaN(parsed.getTime())) {
-      throw new BadRequestException('Invalid endAt date.');
+      throw new BadRequestException(
+        apiError(ErrorCode.PROMO_SECTION_INVALID_DATE),
+      );
     }
     return parsed;
   }
@@ -121,7 +124,7 @@ export class PromoSectionService {
       } else {
         if (!imageUrl) {
           throw new BadRequestException(
-            'An image is required to create the promo section.',
+            apiError(ErrorCode.PROMO_SECTION_IMAGE_REQUIRED),
           );
         }
         section = queryRunner.manager.create(PromoSection, {
@@ -154,7 +157,9 @@ export class PromoSectionService {
       if (error instanceof BadRequestException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to save promo section.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.PROMO_SECTION_SAVE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }
@@ -176,7 +181,9 @@ export class PromoSectionService {
       const section = rows[0];
 
       if (!section) {
-        throw new NotFoundException('Promo section not found.');
+        throw new NotFoundException(
+          apiError(ErrorCode.PROMO_SECTION_NOT_FOUND),
+        );
       }
 
       if (file) {
@@ -227,7 +234,9 @@ export class PromoSectionService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to update promo section.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.PROMO_SECTION_UPDATE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }
@@ -246,7 +255,9 @@ export class PromoSectionService {
       const section = rows[0];
 
       if (!section) {
-        throw new NotFoundException('Promo section not found.');
+        throw new NotFoundException(
+          apiError(ErrorCode.PROMO_SECTION_NOT_FOUND),
+        );
       }
 
       if (section.imageUrl) {
@@ -269,7 +280,9 @@ export class PromoSectionService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to delete promo section.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.PROMO_SECTION_DELETE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }

@@ -1,7 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { winstonLogger } from './shared/logger/logger.config';
 import cookieParser from 'cookie-parser';
@@ -10,6 +10,9 @@ import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import { setupSwagger } from './shared/swagger/setup';
 import { ThrottleExceptionFilter } from './shared/filters/throttle-exception.filter';
+import { AllExceptionsFilter } from './shared/filters/all-exceptions.filter';
+import { ErrorCode } from './shared/errors/error-codes';
+import { toFieldValidationErrors } from './shared/errors/validation-errors';
 import { configService as config } from './config/config.service';
 import { join } from 'path';
 import { mkdirSync } from 'fs';
@@ -44,7 +47,11 @@ async function bootstrap() {
   // Enable CORS before static assets so /uploads routes get CORS headers
   app.enableCors({
     origin: (origin, callback) => {
-      const allowed = [frontendPath, `${backendPath}:${port}`];
+      const allowed = [
+        frontendPath,
+        `${backendPath}:${port}`,
+        'http://localhost:8080',
+      ];
       if (!origin || allowed.includes(origin)) {
         callback(null, true);
       } else {
@@ -72,6 +79,11 @@ async function bootstrap() {
       transform: true,
       whitelist: true,
       forbidNonWhitelisted: true,
+      exceptionFactory: (errors) =>
+        new BadRequestException({
+          code: ErrorCode.VALIDATION_ERROR,
+          errors: toFieldValidationErrors(errors),
+        }),
     }),
   );
 
@@ -82,7 +94,10 @@ async function bootstrap() {
   setupSwagger(app, config.swaggerConfig);
 
   // global exception filters
-  app.useGlobalFilters(new ThrottleExceptionFilter());
+  app.useGlobalFilters(
+    new AllExceptionsFilter(),
+    new ThrottleExceptionFilter(),
+  );
 
   // start server
   await app.listen(port);

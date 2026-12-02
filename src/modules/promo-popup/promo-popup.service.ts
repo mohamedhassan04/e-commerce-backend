@@ -17,6 +17,7 @@ import { processHeroImage } from 'src/shared/sharp/image-processing';
 import { parseTranslations } from 'src/shared/utils/translations';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { ContentTranslation } from 'src/shared/node/content-translation.entity';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @Injectable()
 export class PromoPopupService {
@@ -104,7 +105,7 @@ export class PromoPopupService {
       } else {
         if (!imageUrl) {
           throw new BadRequestException(
-            'An image is required to create a promo popup.',
+            apiError(ErrorCode.PROMO_POPUP_IMAGE_REQUIRED),
           );
         }
         promo = queryRunner.manager.create(PromoPopup, {
@@ -135,7 +136,9 @@ export class PromoPopupService {
       if (error instanceof BadRequestException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to save promo popup.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.PROMO_POPUP_SAVE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }
@@ -157,7 +160,7 @@ export class PromoPopupService {
       const promo = promoRows[0];
 
       if (!promo) {
-        throw new NotFoundException('Promo popup not found.');
+        throw new NotFoundException(apiError(ErrorCode.PROMO_POPUP_NOT_FOUND));
       }
 
       if (file) {
@@ -201,7 +204,9 @@ export class PromoPopupService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to update promo popup.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.PROMO_POPUP_UPDATE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }
@@ -220,7 +225,7 @@ export class PromoPopupService {
       const promo = promoRows[0];
 
       if (!promo) {
-        throw new NotFoundException('Promo popup not found.');
+        throw new NotFoundException(apiError(ErrorCode.PROMO_POPUP_NOT_FOUND));
       }
 
       if (promo.imageUrl) {
@@ -243,7 +248,9 @@ export class PromoPopupService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to delete promo popup.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.PROMO_POPUP_DELETE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }

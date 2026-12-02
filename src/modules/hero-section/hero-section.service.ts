@@ -16,6 +16,7 @@ import { processHeroImage } from 'src/shared/sharp/image-processing';
 import { parseTranslations } from 'src/shared/utils/translations';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { ContentTranslation } from 'src/shared/node/content-translation.entity';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @Injectable()
 export class HeroSectionService {
@@ -105,7 +106,9 @@ export class HeroSectionService {
       };
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      throw new InternalServerErrorException('Failed to create hero slide.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.HERO_CREATE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }
@@ -126,7 +129,9 @@ export class HeroSectionService {
       });
 
       if (!slide) {
-        throw new NotFoundException(`Hero slide with ID "${id}" not found.`);
+        throw new NotFoundException(
+          apiError(ErrorCode.HERO_NOT_FOUND, { id }),
+        );
       }
 
       if (file) {
@@ -162,7 +167,9 @@ export class HeroSectionService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to update hero slide.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.HERO_UPDATE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }
@@ -179,7 +186,9 @@ export class HeroSectionService {
       });
 
       if (!slide) {
-        throw new NotFoundException(`Hero slide with ID "${id}" not found.`);
+        throw new NotFoundException(
+          apiError(ErrorCode.HERO_NOT_FOUND, { id }),
+        );
       }
 
       if (slide.imageUrl) {
@@ -212,7 +221,9 @@ export class HeroSectionService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new InternalServerErrorException('Failed to delete hero slide.');
+      throw new InternalServerErrorException(
+        apiError(ErrorCode.HERO_DELETE_FAILED),
+      );
     } finally {
       await queryRunner.release();
     }
@@ -222,7 +233,7 @@ export class HeroSectionService {
     const slide = await this._heroSlideRepo.findOne({ where: { id } });
 
     if (!slide) {
-      throw new NotFoundException(`Hero slide with ID "${id}" not found.`);
+      throw new NotFoundException(apiError(ErrorCode.HERO_NOT_FOUND, { id }));
     }
 
     slide.displayOrder = displayOrder;
@@ -238,7 +249,7 @@ export class HeroSectionService {
     const slide = await this._heroSlideRepo.findOne({ where: { id } });
 
     if (!slide) {
-      throw new NotFoundException(`Hero slide with ID "${id}" not found.`);
+      throw new NotFoundException(apiError(ErrorCode.HERO_NOT_FOUND, { id }));
     }
 
     slide.isActive = isActive;

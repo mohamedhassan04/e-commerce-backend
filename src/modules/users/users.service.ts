@@ -25,6 +25,7 @@ import {
   CURRENT_PRIVACY_VERSION,
   CURRENT_TERMS_VERSION,
 } from './legal-consent.constants';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @Injectable()
 export class UsersService {
@@ -40,7 +41,7 @@ export class UsersService {
     try {
       if (!createUserDto.termsAccepted || !createUserDto.privacyAccepted) {
         throw new BadRequestException(
-          'Acceptance of the current terms and privacy policy is required.',
+          apiError(ErrorCode.USER_TERMS_REQUIRED),
         );
       }
 
@@ -48,7 +49,9 @@ export class UsersService {
         where: { email: createUserDto.email },
       });
       if (existingUser) {
-        throw new ConflictException('Cette adresse email est deja utilisée.');
+        throw new ConflictException(
+          apiError(ErrorCode.USER_EMAIL_ALREADY_USED),
+        );
       }
 
       const salt = await bcrypt.genSalt(12);
@@ -109,7 +112,7 @@ export class UsersService {
       relations: ['addresses', 'phoneNumbers'],
     });
     if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.USER_NOT_FOUND));
     }
     delete user.password;
 
@@ -123,7 +126,7 @@ export class UsersService {
       where: { id: userId },
     });
     if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     const addresses = await this.dataSource.manager.find(Address, {
@@ -150,7 +153,7 @@ export class UsersService {
       relations: ['addresses'],
     });
     if (!user) {
-      throw new ConflictException('Utilisateur non trouvé.');
+      throw new ConflictException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     const hasDefault = addresses.some((a) => a.isDefault);
@@ -188,7 +191,7 @@ export class UsersService {
       where: { id: addressId, user: { id: userId } },
     });
     if (!address) {
-      throw new NotFoundException('Adresse non trouvée.');
+      throw new NotFoundException(apiError(ErrorCode.ADDRESS_NOT_FOUND));
     }
 
     if (dto.isDefault === true) {
@@ -216,7 +219,7 @@ export class UsersService {
       relations: ['phoneNumbers'],
     });
     if (!user) {
-      throw new ConflictException('Utilisateur non trouvé.');
+      throw new ConflictException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     const hasDefault = phoneNumbers.some((p) => p.isDefault);
@@ -254,7 +257,7 @@ export class UsersService {
       where: { id: phoneId, user: { id: userId } },
     });
     if (!phone) {
-      throw new NotFoundException('Numéro de téléphone non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.PHONE_NOT_FOUND));
     }
 
     if (dto.isDefault === true) {
@@ -279,26 +282,28 @@ export class UsersService {
   async verifyAccount(email: string, verificationCode: string) {
     const user = await this._userRepo.findOne({ where: { email } });
     if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     if (user.isVerified) {
-      throw new BadRequestException('Ce compte est déjà vérifié.');
+      throw new BadRequestException(apiError(ErrorCode.USER_ALREADY_VERIFIED));
     }
 
     if (!user.verificationCode || !user.verificationCodeExpiry) {
       throw new BadRequestException(
-        'Aucun code de vérification trouvé. Veuillez demander un nouveau code.',
+        apiError(ErrorCode.USER_VERIFICATION_CODE_MISSING),
       );
     }
 
     if (user.verificationCode !== verificationCode) {
-      throw new BadRequestException('Code de vérification invalide.');
+      throw new BadRequestException(
+        apiError(ErrorCode.USER_VERIFICATION_CODE_INVALID),
+      );
     }
 
     if (new Date() > user.verificationCodeExpiry) {
       throw new BadRequestException(
-        'Le code de vérification a expiré. Veuillez demander un nouveau code.',
+        apiError(ErrorCode.USER_VERIFICATION_CODE_EXPIRED),
       );
     }
 
@@ -345,22 +350,24 @@ export class UsersService {
   async resetPassword(email: string, resetCode: string, newPassword: string) {
     const user = await this._userRepo.findOne({ where: { email } });
     if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     if (!user.resetPasswordCode || !user.resetPasswordCodeExpiry) {
       throw new BadRequestException(
-        "Aucun code de réinitialisation trouvé. Veuillez d'abord demander la réinitialisation.",
+        apiError(ErrorCode.USER_RESET_CODE_MISSING),
       );
     }
 
     if (user.resetPasswordCode !== resetCode) {
-      throw new BadRequestException('Code de réinitialisation invalide.');
+      throw new BadRequestException(
+        apiError(ErrorCode.USER_RESET_CODE_INVALID),
+      );
     }
 
     if (new Date() > user.resetPasswordCodeExpiry) {
       throw new BadRequestException(
-        'Le code de réinitialisation a expiré. Veuillez demander un nouveau code.',
+        apiError(ErrorCode.USER_RESET_CODE_EXPIRED),
       );
     }
 
@@ -387,12 +394,14 @@ export class UsersService {
   ) {
     const user = await this._userRepo.findOne({ where: { id: userId } });
     if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     const isOldPasswordValid = await bcrypt.compare(oldPassword, user.password);
     if (!isOldPasswordValid) {
-      throw new BadRequestException('Ancien mot de passe incorrect.');
+      throw new BadRequestException(
+        apiError(ErrorCode.USER_OLD_PASSWORD_INCORRECT),
+      );
     }
 
     const salt = await bcrypt.genSalt(12);
@@ -412,7 +421,7 @@ export class UsersService {
   async updateProfile(userId: string, dto: UpdateProfileDto) {
     const user = await this._userRepo.findOne({ where: { id: userId } });
     if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     user.firstName = dto.firstName;
@@ -430,12 +439,14 @@ export class UsersService {
   async deleteAccount(userId: string, dto: DeleteAccountDto) {
     const user = await this._userRepo.findOne({ where: { id: userId } });
     if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé.');
+      throw new NotFoundException(apiError(ErrorCode.USER_NOT_FOUND));
     }
 
     const isPasswordValid = await bcrypt.compare(dto.password, user.password);
     if (!isPasswordValid) {
-      throw new BadRequestException('Mot de passe incorrect.');
+      throw new BadRequestException(
+        apiError(ErrorCode.USER_PASSWORD_INCORRECT),
+      );
     }
 
     await this._userRepo.remove(user);

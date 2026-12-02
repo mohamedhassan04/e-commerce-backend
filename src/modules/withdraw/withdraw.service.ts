@@ -16,6 +16,7 @@ import { CreateWithdrawDto } from './dto/create-withdraw.dto';
 import { WithdrawQueryDto } from './dto/withdraw-query.dto';
 import { Withdraw } from './entities/withdraw.entity';
 import { WithdrawCreatedEvent } from './events/withdraw-created.event';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 const WITHDRAW_WINDOW_DAYS = 14;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -44,11 +45,13 @@ export class WithdrawService {
     });
 
     if (!order) {
-      throw new NotFoundException('Order not found.');
+      throw new NotFoundException(apiError(ErrorCode.WITHDRAW_ORDER_NOT_FOUND));
     }
 
     if (!order.deliveredAt) {
-      throw new BadRequestException('This order has not been delivered yet.');
+      throw new BadRequestException(
+        apiError(ErrorCode.WITHDRAW_ORDER_NOT_DELIVERED),
+      );
     }
 
     const deliveredAt = toCalendarDate(new Date(order.deliveredAt));
@@ -57,13 +60,15 @@ export class WithdrawService {
 
     if (elapsedDays < 0) {
       throw new BadRequestException(
-        'The delivery date cannot be in the future.',
+        apiError(ErrorCode.WITHDRAW_DELIVERY_FUTURE),
       );
     }
 
     if (elapsedDays > WITHDRAW_WINDOW_DAYS) {
       throw new BadRequestException(
-        `The ${WITHDRAW_WINDOW_DAYS}-day withdrawal period has expired.`,
+        apiError(ErrorCode.WITHDRAW_PERIOD_EXPIRED, {
+          days: WITHDRAW_WINDOW_DAYS,
+        }),
       );
     }
 
@@ -72,9 +77,7 @@ export class WithdrawService {
     });
 
     if (existingWithdraw) {
-      throw new ConflictException(
-        'A withdrawal request for this order already exists.',
-      );
+      throw new ConflictException(apiError(ErrorCode.WITHDRAW_ALREADY_EXISTS));
     }
 
     try {
@@ -101,12 +104,12 @@ export class WithdrawService {
         (error.driverError as { code?: string }).code === '23505'
       ) {
         throw new ConflictException(
-          'A withdrawal request for this order already exists.',
+          apiError(ErrorCode.WITHDRAW_ALREADY_EXISTS),
         );
       }
 
       throw new InternalServerErrorException(
-        'Failed to submit withdrawal request.',
+        apiError(ErrorCode.WITHDRAW_SUBMIT_FAILED),
       );
     }
   }

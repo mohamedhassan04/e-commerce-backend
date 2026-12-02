@@ -22,6 +22,7 @@ import { processProductImage } from 'src/shared/sharp/image-processing';
 import { Users } from '../users/entities/user.entity';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { ContentTranslation } from 'src/shared/node/content-translation.entity';
+import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 
 @Injectable()
 export class ProductService {
@@ -96,7 +97,9 @@ export class ProductService {
         });
         if (!category) {
           throw new NotFoundException(
-            `Category with ID "${createProductDto.categoryId}" not found.`,
+            apiError(ErrorCode.PRODUCT_CATEGORY_NOT_FOUND, {
+              id: createProductDto.categoryId,
+            }),
           );
         }
       }
@@ -153,7 +156,7 @@ export class ProductService {
     } catch (error) {
       await queryRunner.rollbackTransaction();
       throw new InternalServerErrorException(
-        'Failed to create product. All changes have been rolled back.',
+        apiError(ErrorCode.PRODUCT_CREATE_FAILED),
       );
     } finally {
       await queryRunner.release();
@@ -179,7 +182,9 @@ export class ProductService {
       });
 
       if (!product) {
-        throw new NotFoundException(`Product with ID "${id}" not found.`);
+        throw new NotFoundException(
+          apiError(ErrorCode.PRODUCT_NOT_FOUND, { id }),
+        );
       }
 
       if (updateProductDto.categoryId) {
@@ -188,7 +193,9 @@ export class ProductService {
         });
         if (!category) {
           throw new NotFoundException(
-            `Category with ID "${updateProductDto.categoryId}" not found.`,
+            apiError(ErrorCode.PRODUCT_CATEGORY_NOT_FOUND, {
+              id: updateProductDto.categoryId,
+            }),
           );
         }
         product.category = category;
@@ -327,7 +334,7 @@ export class ProductService {
         throw error;
       }
       throw new InternalServerErrorException(
-        'Failed to update product. All changes have been rolled back.',
+        apiError(ErrorCode.PRODUCT_UPDATE_FAILED),
       );
     } finally {
       await queryRunner.release();
@@ -540,7 +547,9 @@ export class ProductService {
   async rateProduct(id: string, rateProductDto: RateProductDto, user: Users) {
     const product = await this._productRepo.findOne({ where: { id } });
     if (!product) {
-      throw new NotFoundException(`Product with ID "${id}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.PRODUCT_NOT_FOUND, { id }),
+      );
     }
 
     const existingRating = await this._ratingRepo.findOne({
@@ -619,7 +628,9 @@ export class ProductService {
     });
 
     if (!product) {
-      throw new NotFoundException(`Product with ID "${id}" not found.`);
+      throw new NotFoundException(
+        apiError(ErrorCode.PRODUCT_NOT_FOUND, { id }),
+      );
     }
 
     if (product.images?.length) {
