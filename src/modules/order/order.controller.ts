@@ -142,7 +142,16 @@ export class OrderController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'USER')
   @Patch(':id/cancel')
-  cancelOrder(@Param('id') id: string, @GetUser() user: Users) {
-    return this.orderService.cancelOrder(id, user.id);
+  cancelOrder(
+    @Param('id') id: string,
+    @GetUser() user: Users,
+    @Req() request: Request,
+  ) {
+    const requestUser = (request as Request & { user?: { role?: string } }).user;
+    return this.orderService.cancelOrder(
+      id,
+      user.id,
+      requestUser?.role === 'ADMIN',
+    );
   }
 }

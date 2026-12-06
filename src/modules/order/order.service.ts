@@ -8,7 +8,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { createHash, randomBytes } from 'crypto';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
@@ -696,6 +696,10 @@ export class OrderService {
   // @desc Update order status (admin)
   // @route PATCH /order/:id/status
   async updateOrderStatus(orderId: string, dto: UpdateOrderStatusDto) {
+    if (dto.status === OrderStatus.CANCELLED) {
+      return this.cancelOrder(orderId, null, true);
+    }
+
     const order = await this._orderRepo
       .createQueryBuilder('order')
       .leftJoin('order.user', 'user')
@@ -726,6 +730,28 @@ export class OrderService {
   // @desc Bulk update order status (admin)
   // @route PATCH /order/bulk-status
   async bulkUpdateOrderStatus(dto: BulkUpdateOrderStatusDto) {
+    if (dto.status === OrderStatus.CANCELLED) {
+      const ids = [...new Set(dto.ids)];
+      const ordersToCancel = await this._orderRepo.find({
+        where: { id: In(ids) },
+      });
+      if (ordersToCancel.length !== ids.length) {
+        throw new NotFoundException(apiError(ErrorCode.ORDER_NONE_FOUND));
+      }
+      if (ordersToCancel.some((order) => order.status !== OrderStatus.PENDING)) {
+        throw new BadRequestException(apiError(ErrorCode.ORDER_NOT_PENDING));
+      }
+
+      for (const order of ordersToCancel) {
+        await this.cancelOrder(order.id, null, true);
+      }
+
+      return {
+        message: `${ordersToCancel.length} order(s) cancelled successfully.`,
+        httpStatus: HttpStatus.OK,
+      };
+    }
+
     const orders = await this._orderRepo
       .createQueryBuilder('order')
       .leftJoin('order.user', 'user')
@@ -785,17 +811,23 @@ export class OrderService {
 
   // @desc Cancel pending order
   // @route PATCH /order/:id/cancel
-  async cancelOrder(orderId: string, userId: string) {
-    const order = await this._orderRepo
+  async cancelOrder(
+    orderId: string,
+    userId: string | null,
+    isAdmin = false,
+  ) {
+    const query = this._orderRepo
       .createQueryBuilder('order')
       .withDeleted()
       .leftJoinAndSelect('order.items', 'items')
       .leftJoinAndSelect('items.productVariant', 'productVariant')
       .leftJoin('order.user', 'user')
       .addSelect(['user.id', 'user.firstName', 'user.lastName', 'user.email'])
-      .where('order.id = :orderId', { orderId })
-      .andWhere('user.id = :userId', { userId })
-      .getOne();
+      .where('order.id = :orderId', { orderId });
+    if (!isAdmin) {
+      query.andWhere('user.id = :userId', { userId });
+    }
+    const order = await query.getOne();
 
     if (!order) {
       throw new NotFoundException(
