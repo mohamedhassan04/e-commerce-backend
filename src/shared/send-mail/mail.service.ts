@@ -1,4 +1,8 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import { MailerService } from '@nestjs-modules/mailer';
 import { getForgotPasswordTemplate } from './templates/forgot-password.template';
 import { getEmailVerificationTemplate } from './templates/activeAccount';
@@ -21,10 +25,16 @@ import {
   ContactAdminEmailData,
 } from './templates/contact-admin';
 import { apiError, ErrorCode } from '../errors/error-codes';
+import { InvoicePdfService } from './invoice-pdf.service';
 
 @Injectable()
 export class EmailService {
-  constructor(private readonly mailerService: MailerService) {}
+  private readonly logger = new Logger(EmailService.name);
+
+  constructor(
+    private readonly mailerService: MailerService,
+    private readonly invoicePdfService: InvoicePdfService,
+  ) {}
 
   async sendEmailForgotPassword(
     email: string,
@@ -90,43 +100,99 @@ export class EmailService {
     to: string,
     data: OrderStatusUpdateEmailData,
   ) {
-    await this.mailerService.sendMail({
-      to,
-      subject: `${data.language === 'cz' ? 'Aktualizace stavu objednávky' : 'Order Status Update'} - ${data.ref}`,
-      html: getOrderStatusUpdateTemplate(data),
-    });
+    await this.logAndRethrow(
+      'order status update email',
+      data.ref,
+      async () => {
+        await this.mailerService.sendMail({
+          to,
+          subject: `${data.language === 'cz' ? 'Aktualizace stavu objednávky' : 'Order Status Update'} - ${data.ref}`,
+          html: getOrderStatusUpdateTemplate(data),
+        });
+      },
+    );
   }
 
   async sendOrderEmail(to: string, data: OrderEmailData) {
-    await this.mailerService.sendMail({
-      to,
-      subject: `${data.language === 'cz' ? 'Potvrzení objednávky' : 'Order Confirmation'} - ${data.ref}`,
-      html: getOrderEmailTemplate(data),
-    });
+    await this.logAndRethrow(
+      'order confirmation email',
+      data.ref,
+      async () => {
+        const invoicePdf = await this.invoicePdfService.createPdf(data.invoice);
+        await this.mailerService.sendMail({
+          to,
+          subject: `${data.language === 'cz' ? 'Potvrzení objednávky' : 'Order Confirmation'} - ${data.ref}`,
+          html: getOrderEmailTemplate(data),
+          attachments: [
+            {
+              filename: `${data.invoice.number}.pdf`,
+              content: invoicePdf,
+              contentType: 'application/pdf',
+            },
+          ],
+        });
+      },
+    );
   }
 
   async sendWithdrawCustomerEmail(to: string, data: WithdrawCustomerEmailData) {
-    await this.mailerService.sendMail({
-      to,
-      subject: `${data.language === 'cz' ? 'Potvrzení odstoupení od smlouvy' : 'Withdrawal request confirmation'} - ${data.orderNumber}`,
-      html: getWithdrawCustomerEmailTemplate(data),
-    });
+    await this.logAndRethrow(
+      'withdrawal confirmation email',
+      data.orderNumber,
+      async () => {
+        await this.mailerService.sendMail({
+          to,
+          subject: `${data.language === 'cz' ? 'Potvrzení odstoupení od smlouvy' : 'Withdrawal request confirmation'} - ${data.orderNumber}`,
+          html: getWithdrawCustomerEmailTemplate(data),
+        });
+      },
+    );
   }
 
   async sendWithdrawAdminEmail(to: string, data: WithdrawAdminEmailData) {
-    await this.mailerService.sendMail({
-      to,
-      subject: `${data.language === 'cz' ? 'Nová žádost o odstoupení od smlouvy' : 'New withdrawal request'} - ${data.orderNumber}`,
-      html: getWithdrawAdminEmailTemplate(data),
-    });
+    await this.logAndRethrow(
+      'withdrawal admin email',
+      data.orderNumber,
+      async () => {
+        await this.mailerService.sendMail({
+          to,
+          subject: `${data.language === 'cz' ? 'Nová žádost o odstoupení od smlouvy' : 'New withdrawal request'} - ${data.orderNumber}`,
+          html: getWithdrawAdminEmailTemplate(data),
+        });
+      },
+    );
   }
 
   async sendContactAdminEmail(to: string, data: ContactAdminEmailData) {
-    await this.mailerService.sendMail({
-      to,
-      replyTo: data.email,
-      subject: `${data.language === 'cz' ? 'Nová zpráva z kontaktního formuláře' : 'New message from the contact form'} - ${data.name}`,
-      html: getContactAdminEmailTemplate(data),
-    });
+    await this.logAndRethrow(
+      'contact form admin email',
+      'contact form',
+      async () => {
+        await this.mailerService.sendMail({
+          to,
+          replyTo: data.email,
+          subject: `${data.language === 'cz' ? 'Nová zpráva z kontaktního formuláře' : 'New message from the contact form'} - ${data.name}`,
+          html: getContactAdminEmailTemplate(data),
+        });
+      },
+    );
+  }
+
+  private async logAndRethrow<T>(
+    operation: string,
+    reference: string,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await action();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const stack = error instanceof Error ? error.stack : undefined;
+      this.logger.error(
+        `Failed to send ${operation} (${reference}): ${detail}`,
+        stack,
+      );
+      throw error;
+    }
   }
 }

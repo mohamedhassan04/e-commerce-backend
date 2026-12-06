@@ -30,6 +30,11 @@ import { OrderStatusUpdatedEvent } from './events/order-status-updated.event';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { OrderStatus } from 'src/shared/enum/enum.type';
 import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
+import {
+  createInvoiceNumber,
+  formatInvoiceDate,
+  formatInvoiceMoney,
+} from 'src/shared/send-mail/invoice-data';
 
 @Injectable()
 export class OrderService {
@@ -345,6 +350,57 @@ export class OrderService {
               : null,
           };
         });
+        const invoiceItems = orderItems.map((item) => {
+          const unit = Number(item.price) || 0;
+          const product = item.productVariant?.product;
+          const productName = product
+            ? productsById.get(product.id)?.translations?.cz?.name || product.name
+            : null;
+
+          return {
+            code: item.productVariant?.sku || '[TODO: kód produktu]',
+            description: productName
+              ? `${productName} ${item.productVariant?.size || ''}`.trim()
+              : item.productVariant?.size || '[TODO: název produktu]',
+            quantity: item.quantity,
+            unitPrice: formatInvoiceMoney(unit),
+            lineTotal: formatInvoiceMoney(unit * item.quantity),
+            vat: '[TODO: sazba a částka DPH]',
+          };
+        });
+        const address = order.shippingAddress;
+        const invoice = {
+          number: createInvoiceNumber(order.orderNumber, order.createdAt),
+          issueDate: formatInvoiceDate(order.createdAt),
+          supplyDate: '[TODO: datum dodání / uskutečnění zdanitelného plnění]',
+          dueDate: '[TODO: datum splatnosti]',
+          paymentMethod: '[TODO: způsob úhrady není uložen u objednávky]',
+          paymentReference: '[TODO: variabilní symbol]',
+          vatStatus: '[TODO: ověřit plátcovství DPH]',
+          seller: {
+            name: 'Zitouna Trade s.r.o.',
+            address: 'Školská 689/20, Nové Město, 110 00 Praha 1, Česká republika',
+            ico: '30043468',
+            dic: '[TODO: ověřit DIČ]',
+            registry: 'Zapsána u Městského soudu v Praze, oddíl C, vložka 456373',
+            email: 'info@mamolej.cz',
+            phone: '+420 770 624 062',
+            bankAccount: '[TODO: bankovní účet prodávajícího]',
+          },
+          buyer: {
+            name: customerName || '[TODO: jméno kupujícího]',
+            address: address
+              ? `${address.street} ${address.streetNumber}, ${address.zipCode} ${address.city}`
+              : '[TODO: fakturační adresa]',
+            email: recipientEmail,
+            phone: address?.phoneNumber || '[TODO: telefon kupujícího]',
+            businessIds: '[TODO: IČO/DIČ kupujícího, pokud je kupujícím firma]',
+          },
+          items: invoiceItems,
+          itemsTotal: formatInvoiceMoney(total),
+          shipping: '[TODO: zvolená doprava a její cena nejsou uloženy]',
+          totalDue: '[TODO: konečná částka včetně dopravy]',
+        };
 
         orderCreatedEvent = new OrderCreatedEvent(order.id, recipientEmail, {
           language: emailLanguage,
@@ -353,6 +409,7 @@ export class OrderService {
           items: emailItems,
           totalTTC: total,
           savings: Math.round(savings * 100) / 100,
+          invoice,
           ...(guestTrackingToken
             ? { guestTrackingUrl: this.createGuestTrackingUrl(guestTrackingToken) }
             : {}),

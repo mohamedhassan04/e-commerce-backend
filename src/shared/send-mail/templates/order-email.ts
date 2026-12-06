@@ -1,4 +1,5 @@
 import { formatPrice } from 'src/shared/utils/utils';
+import { InvoiceData } from '../invoice-data';
 import { renderEmailLayout } from './email-layout';
 
 export interface OrderEmailData {
@@ -14,6 +15,7 @@ export interface OrderEmailData {
   totalTTC: number;
   savings?: number;
   guestTrackingUrl?: string;
+  invoice: InvoiceData;
 }
 
 export function getOrderEmailTemplate(data: OrderEmailData) {
