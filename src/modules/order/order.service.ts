@@ -13,6 +13,7 @@ import { createHash, randomBytes } from 'crypto';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderShippingAddress } from './entities/order-shipping-address.entity';
+import { OrderInvoice } from './entities/order-invoice.entity';
 import { ProductVariant } from 'src/modules/product/entities/product-variant.entity';
 import { Product } from 'src/modules/product/entities/product.entity';
 import { Address } from 'src/modules/users/entities/address.entity';
@@ -34,7 +35,9 @@ import {
   createInvoiceNumber,
   formatInvoiceDate,
   formatInvoiceMoney,
+  InvoiceData,
 } from 'src/shared/send-mail/invoice-data';
+import { InvoicePdfService } from 'src/shared/send-mail/invoice-pdf.service';
 
 @Injectable()
 export class OrderService {
@@ -44,9 +47,12 @@ export class OrderService {
     private readonly _dataSource: DataSource,
     @InjectRepository(Order)
     private readonly _orderRepo: Repository<Order>,
+    @InjectRepository(OrderInvoice)
+    private readonly invoiceRepo: Repository<OrderInvoice>,
     private readonly eventEmitter: EventEmitter2,
     private readonly _translationService: ContentTranslationService,
     private readonly configService: ConfigService,
+    private readonly invoicePdfService: InvoicePdfService,
   ) {}
 
   private createGuestTrackingUrl(token: string): string {
@@ -108,6 +114,75 @@ export class OrderService {
       }
     }
     return orders;
+  }
+
+  private async buildInvoiceData(
+    order: Order,
+    customerName: string | null,
+    recipientEmail: string | null,
+  ): Promise<InvoiceData> {
+    const products = (order.items ?? [])
+      .map((item) => item.productVariant?.product)
+      .filter((product): product is Product => Boolean(product));
+    const translatedProducts = await this._translationService.attach(
+      'product',
+      [...new Map(products.map((product) => [product.id, product])).values()],
+    );
+    const productsById = new Map(
+      translatedProducts.map((product) => [product.id, product]),
+    );
+    const address = order.shippingAddress;
+    const items = (order.items ?? []).map((item) => {
+      const unit = Number(item.price) || 0;
+      const product = item.productVariant?.product;
+      const productName = product
+        ? productsById.get(product.id)?.translations?.cz?.name || product.name
+        : null;
+
+      return {
+        code: item.productVariant?.sku || '[TODO: kód produktu]',
+        description: productName
+          ? `${productName} ${item.productVariant?.size || ''}`.trim()
+          : item.productVariant?.size || '[TODO: název produktu]',
+        quantity: item.quantity,
+        unitPrice: formatInvoiceMoney(unit),
+        lineTotal: formatInvoiceMoney(unit * item.quantity),
+        vat: '[TODO: sazba a částka DPH]',
+      };
+    });
+
+    return {
+      number: createInvoiceNumber(order.orderNumber, order.createdAt),
+      issueDate: formatInvoiceDate(order.createdAt),
+      supplyDate: '[TODO: datum dodání / uskutečnění zdanitelného plnění]',
+      dueDate: '[TODO: datum splatnosti]',
+      paymentMethod: '[TODO: způsob úhrady není uložen u objednávky]',
+      paymentReference: '[TODO: variabilní symbol]',
+      vatStatus: '[TODO: ověřit plátcovství DPH]',
+      seller: {
+        name: 'Zitouna Trade s.r.o.',
+        address: 'Školská 689/20, Nové Město, 110 00 Praha 1, Česká republika',
+        ico: '30043468',
+        dic: '[TODO: ověřit DIČ]',
+        registry: 'Zapsána u Městského soudu v Praze, oddíl C, vložka 456373',
+        email: 'info@mamolej.cz',
+        phone: '+420 770 624 062',
+        bankAccount: '[TODO: bankovní účet prodávajícího]',
+      },
+      buyer: {
+        name: customerName || '[TODO: jméno kupujícího]',
+        address: address
+          ? `${address.street} ${address.streetNumber}, ${address.zipCode} ${address.city}`
+          : '[TODO: fakturační adresa]',
+        email: recipientEmail || '[TODO: email kupujícího]',
+        phone: address?.phoneNumber || '[TODO: telefon kupujícího]',
+        businessIds: '[TODO: IČO/DIČ kupujícího, pokud je kupujícím firma]',
+      },
+      items,
+      itemsTotal: formatInvoiceMoney(Number(order.total)),
+      shipping: '[TODO: zvolená doprava a její cena nejsou uloženy]',
+      totalDue: '[TODO: konečná částka včetně dopravy]',
+    };
   }
 
   // @desc Create a new order
@@ -313,6 +388,19 @@ export class OrderService {
         : customer
           ? `${customer.firstName} ${customer.lastName}`
           : null;
+      const invoice = await this.buildInvoiceData(
+        order,
+        customerName,
+        recipientEmail ?? null,
+      );
+      await queryRunner.manager.save(
+        OrderInvoice,
+        queryRunner.manager.create(OrderInvoice, {
+          invoiceNumber: invoice.number,
+          invoiceData: invoice as unknown as Record<string, unknown>,
+          order,
+        }),
+      );
 
       if (recipientEmail) {
         const emailLanguage = createOrderDto.language ?? 'en';
@@ -350,58 +438,6 @@ export class OrderService {
               : null,
           };
         });
-        const invoiceItems = orderItems.map((item) => {
-          const unit = Number(item.price) || 0;
-          const product = item.productVariant?.product;
-          const productName = product
-            ? productsById.get(product.id)?.translations?.cz?.name || product.name
-            : null;
-
-          return {
-            code: item.productVariant?.sku || '[TODO: kód produktu]',
-            description: productName
-              ? `${productName} ${item.productVariant?.size || ''}`.trim()
-              : item.productVariant?.size || '[TODO: název produktu]',
-            quantity: item.quantity,
-            unitPrice: formatInvoiceMoney(unit),
-            lineTotal: formatInvoiceMoney(unit * item.quantity),
-            vat: '[TODO: sazba a částka DPH]',
-          };
-        });
-        const address = order.shippingAddress;
-        const invoice = {
-          number: createInvoiceNumber(order.orderNumber, order.createdAt),
-          issueDate: formatInvoiceDate(order.createdAt),
-          supplyDate: '[TODO: datum dodání / uskutečnění zdanitelného plnění]',
-          dueDate: '[TODO: datum splatnosti]',
-          paymentMethod: '[TODO: způsob úhrady není uložen u objednávky]',
-          paymentReference: '[TODO: variabilní symbol]',
-          vatStatus: '[TODO: ověřit plátcovství DPH]',
-          seller: {
-            name: 'Zitouna Trade s.r.o.',
-            address: 'Školská 689/20, Nové Město, 110 00 Praha 1, Česká republika',
-            ico: '30043468',
-            dic: '[TODO: ověřit DIČ]',
-            registry: 'Zapsána u Městského soudu v Praze, oddíl C, vložka 456373',
-            email: 'info@mamolej.cz',
-            phone: '+420 770 624 062',
-            bankAccount: '[TODO: bankovní účet prodávajícího]',
-          },
-          buyer: {
-            name: customerName || '[TODO: jméno kupujícího]',
-            address: address
-              ? `${address.street} ${address.streetNumber}, ${address.zipCode} ${address.city}`
-              : '[TODO: fakturační adresa]',
-            email: recipientEmail,
-            phone: address?.phoneNumber || '[TODO: telefon kupujícího]',
-            businessIds: '[TODO: IČO/DIČ kupujícího, pokud je kupujícím firma]',
-          },
-          items: invoiceItems,
-          itemsTotal: formatInvoiceMoney(total),
-          shipping: '[TODO: zvolená doprava a její cena nejsou uloženy]',
-          totalDue: '[TODO: konečná částka včetně dopravy]',
-        };
-
         orderCreatedEvent = new OrderCreatedEvent(order.id, recipientEmail, {
           language: emailLanguage,
           ref: order.orderNumber,
@@ -437,6 +473,54 @@ export class OrderService {
     return {
       message: 'Order placed successfully.',
       HttpStatus: HttpStatus.CREATED,
+    };
+  }
+
+  async getInvoicePdf(orderId: string): Promise<{ filename: string; content: Buffer }> {
+    let storedInvoice = await this.invoiceRepo.findOne({
+      where: { order: { id: orderId } },
+    });
+
+    if (!storedInvoice) {
+      const order = await this._orderRepo
+        .createQueryBuilder('order')
+        .withDeleted()
+        .leftJoinAndSelect('order.items', 'items')
+        .leftJoinAndSelect('items.productVariant', 'productVariant')
+        .leftJoinAndSelect('productVariant.product', 'product')
+        .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
+        .leftJoin('order.user', 'user')
+        .addSelect(['user.id', 'user.firstName', 'user.lastName', 'user.email'])
+        .where('order.id = :orderId', { orderId })
+        .getOne();
+
+      if (!order) {
+        throw new NotFoundException(
+          apiError(ErrorCode.ORDER_NOT_FOUND, { id: orderId }),
+        );
+      }
+
+      const customerName = order.user
+        ? `${order.user.firstName} ${order.user.lastName}`
+        : [order.guestFirstName, order.guestLastName].filter(Boolean).join(' ');
+      const invoiceData = await this.buildInvoiceData(
+        order,
+        customerName || null,
+        order.user?.email ?? order.guestEmail,
+      );
+      storedInvoice = await this.invoiceRepo.save(
+        this.invoiceRepo.create({
+          invoiceNumber: invoiceData.number,
+          invoiceData: invoiceData as unknown as Record<string, unknown>,
+          order,
+        }),
+      );
+    }
+
+    const invoiceData = storedInvoice.invoiceData as unknown as InvoiceData;
+    return {
+      filename: `${storedInvoice.invoiceNumber}.pdf`,
+      content: await this.invoicePdfService.createPdf(invoiceData),
     };
   }
 

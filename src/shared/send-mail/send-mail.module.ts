@@ -4,6 +4,6 @@ import { InvoicePdfService } from './invoice-pdf.service';
 
 @Module({
   providers: [EmailService, InvoicePdfService],
-  exports: [EmailService],
+  exports: [EmailService, InvoicePdfService],
 })
 export class SendMailModule {}

@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -30,7 +31,7 @@ import { GetUser } from 'src/shared/decorators/user.decorator';
 import { Users } from '../users/entities/user.entity';
 import { ProductQueryDto } from 'src/shared/dto/pagination-query.dto';
 import { OrderQueryDto } from './dto/order-query.dto';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { GuestOrderTrackingDto } from './dto/guest-order-tracking.dto';
 
@@ -82,6 +83,19 @@ export class OrderController {
   @Get('all')
   findAllOrders(@Query() query: OrderQueryDto) {
     return this.orderService.findAllOrders(query);
+  }
+
+  @ApiOperation({ summary: 'Generate or regenerate an order invoice PDF (admin)' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  @Header('Cache-Control', 'no-store, private')
+  @Get(':id/invoice')
+  async getOrderInvoice(@Param('id') id: string, @Res() response: Response) {
+    const invoice = await this.orderService.getInvoicePdf(id);
+    response
+      .type('application/pdf')
+      .setHeader('Content-Disposition', `inline; filename="${invoice.filename}"`)
+      .send(invoice.content);
   }
 
   @ApiOperation({ summary: 'Bulk update order status (admin)' })

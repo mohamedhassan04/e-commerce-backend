@@ -12,6 +12,7 @@ import {
 } from 'typeorm';
 import { OrderItem } from './order-item.entity';
 import { OrderShippingAddress } from './order-shipping-address.entity';
+import { OrderInvoice } from './order-invoice.entity';
 
 @Entity('tb_orders')
 @Index(['orderNumber'], { unique: true })
@@ -81,4 +82,7 @@ export class Order extends Node {
 
   @OneToMany(() => OrderItem, (item) => item.order, { cascade: true })
   items: OrderItem[];
+
+  @OneToMany(() => OrderInvoice, (invoice) => invoice.order)
+  invoices: OrderInvoice[];
 }
