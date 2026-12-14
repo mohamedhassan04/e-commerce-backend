@@ -4,6 +4,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
 } from 'class-validator';
 
@@ -26,6 +27,7 @@ export class CreateAddressDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(20)
+  @Matches(/^[0-9/]+$/, { message: 'Only digits and "/" are allowed' })
   streetNumber: string;
 
   @ApiProperty({
@@ -46,6 +48,7 @@ export class CreateAddressDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(20)
+  @Matches(/^[0-9/]+$/, { message: 'Only digits and "/" are allowed' })
   zipCode: string;
 
   @ApiProperty({

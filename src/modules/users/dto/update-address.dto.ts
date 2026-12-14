@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
 export class UpdateAddressDto {
   @ApiPropertyOptional({
@@ -20,6 +20,7 @@ export class UpdateAddressDto {
   @IsOptional()
   @IsString()
   @MaxLength(20)
+  @Matches(/^[0-9/]+$/, { message: 'Only digits and "/" are allowed' })
   streetNumber?: string;
 
   @ApiPropertyOptional({
@@ -40,6 +41,7 @@ export class UpdateAddressDto {
   @IsOptional()
   @IsString()
   @MaxLength(20)
+  @Matches(/^[0-9/]+$/, { message: 'Only digits and "/" are allowed' })
   zipCode?: string;
 
   @ApiPropertyOptional({

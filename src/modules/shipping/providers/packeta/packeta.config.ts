@@ -88,10 +88,6 @@ export class PacketaConfig {
     return this.num('PACKETA_PRICE_HOME', 99);
   }
 
-  get freeShippingAbove(): number {
-    return this.num('PACKETA_FREE_SHIPPING_ABOVE', 0);
-  }
-
   get defaultItemWeightGrams(): number {
     return this.num('PACKETA_DEFAULT_ITEM_WEIGHT_GRAMS', 500);
   }

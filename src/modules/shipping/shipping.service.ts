@@ -76,7 +76,6 @@ export class ShippingService {
   getOptions(): {
     methods: ResolvedShippingMethod[];
     currency: string;
-    freeAbove: number | null;
     enabled: boolean;
   } {
     return {
@@ -101,7 +100,6 @@ export class ShippingService {
         },
       ],
       currency: 'CZK',
-      freeAbove: this.config.freeShippingAbove > 0 ? this.config.freeShippingAbove : null,
       enabled: this.config.enabled,
     };
   }
@@ -110,10 +108,7 @@ export class ShippingService {
     return isPickupShippingMethod(method);
   }
 
-  priceFor(method: ShippingMethod, itemsTotal: number): number {
-    const freeAbove = this.config.freeShippingAbove;
-    if (freeAbove > 0 && itemsTotal >= freeAbove) return 0;
-
+  priceFor(method: ShippingMethod, _itemsTotal?: number): number {
     switch (method) {
       case ShippingMethod.PACKETA_PICKUP_POINT:
         return roundMoney(this.config.pricePickupPoint);

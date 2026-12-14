@@ -47,6 +47,7 @@ export class ManualAddressDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(20)
+  @Matches(/^[0-9/]+$/, { message: 'Only digits and "/" are allowed' })
   streetNumber: string;
 
   @ApiProperty({ example: 'New York' })
@@ -59,6 +60,7 @@ export class ManualAddressDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(20)
+  @Matches(/^[0-9/]+$/, { message: 'Only digits and "/" are allowed' })
   zipCode: string;
 
   @ApiPropertyOptional({ example: '+1234567890' })
