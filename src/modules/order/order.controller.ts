@@ -116,8 +116,17 @@ export class OrderController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'USER')
   @Get(':id')
-  findOrderById(@Param('id') id: string) {
-    return this.orderService.findOrderById(id);
+  findOrderById(
+    @Param('id') id: string,
+    @GetUser() user: Users,
+    @Req() request: Request,
+  ) {
+    const requestUser = (request as Request & { user?: { role?: string } }).user;
+    return this.orderService.findOrderById(
+      id,
+      user.id,
+      requestUser?.role === 'ADMIN',
+    );
   }
 
   @ApiOperation({ summary: 'Update order status (admin)' })

@@ -2,17 +2,23 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsEnum,
   IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   Min,
   ValidateNested,
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from 'class-validator';
+import {
+  PaymentMethod,
+  ShippingMethod,
+} from 'src/modules/shipping/enums/shipping.enums';
 
 export class CreateOrderItemDto {
   @ApiProperty({
@@ -160,4 +166,33 @@ export class CreateOrderDto {
   @IsOptional()
   @IsString()
   guestLastName?: string;
+
+  @ApiProperty({
+    enum: ShippingMethod,
+    description:
+      'Packeta delivery method. The price is always recomputed on the server.',
+  })
+  @IsNotEmpty()
+  @IsEnum(ShippingMethod)
+  shippingMethod: ShippingMethod;
+
+  @ApiPropertyOptional({
+    description:
+      'Packeta branch / Z-BOX id. Required for PACKETA_PICKUP_POINT and PACKETA_ZBOX, forbidden for PACKETA_HOME.',
+    example: '79',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{1,7}$/)
+  pickupPointId?: string;
+
+  @ApiPropertyOptional({
+    enum: PaymentMethod,
+    description:
+      'Payment method. Online card only; cash on delivery is not supported.',
+    default: PaymentMethod.CARD,
+  })
+  @IsOptional()
+  @IsIn([PaymentMethod.CARD])
+  paymentMethod?: PaymentMethod;
 }

@@ -13,6 +13,11 @@ import {
 import { OrderItem } from './order-item.entity';
 import { OrderShippingAddress } from './order-shipping-address.entity';
 import { OrderInvoice } from './order-invoice.entity';
+import {
+  PaymentMethod,
+  ShippingMethod,
+} from 'src/modules/shipping/enums/shipping.enums';
+import { OrderShipment } from 'src/modules/shipping/entities/order-shipment.entity';
 
 @Entity('tb_orders')
 @Index(['orderNumber'], { unique: true })
@@ -40,6 +45,26 @@ export class Order extends Node {
 
   @Column({ name: 'total', type: 'decimal', precision: 10, scale: 2 })
   total: number;
+
+  @Column({ name: 'shipping_method', type: 'varchar', length: 32, nullable: true })
+  shippingMethod: ShippingMethod | null;
+
+  @Column({
+    name: 'shipping_price',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: 0,
+  })
+  shippingPrice: number;
+
+  @Column({
+    name: 'payment_method',
+    type: 'varchar',
+    length: 16,
+    default: PaymentMethod.CARD,
+  })
+  paymentMethod: PaymentMethod;
 
   @Column({ name: 'guest_email', type: 'varchar', length: 255, nullable: true })
   guestEmail: string | null;
@@ -85,4 +110,7 @@ export class Order extends Node {
 
   @OneToMany(() => OrderInvoice, (invoice) => invoice.order)
   invoices: OrderInvoice[];
+
+  @OneToOne(() => OrderShipment, (shipment) => shipment.order)
+  shipment: OrderShipment | null;
 }

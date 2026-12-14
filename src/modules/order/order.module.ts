@@ -8,11 +8,13 @@ import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
 import { SendMailModule } from 'src/shared/send-mail/send-mail.module';
 import { OrderEmailListener } from './order-email.listener';
+import { ShippingModule } from '../shipping/shipping.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Order, OrderItem, OrderShippingAddress, OrderInvoice]),
     SendMailModule,
+    ShippingModule,
   ],
   controllers: [OrderController],
   providers: [OrderService, OrderEmailListener],

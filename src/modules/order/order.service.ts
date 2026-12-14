@@ -38,6 +38,13 @@ import {
   InvoiceData,
 } from 'src/shared/send-mail/invoice-data';
 import { InvoicePdfService } from 'src/shared/send-mail/invoice-pdf.service';
+import { ShippingService } from 'src/modules/shipping/shipping.service';
+import {
+  PaymentMethod,
+  ShippingMethod,
+  isPickupShippingMethod,
+} from 'src/modules/shipping/enums/shipping.enums';
+import { OrderShipment } from 'src/modules/shipping/entities/order-shipment.entity';
 
 @Injectable()
 export class OrderService {
@@ -53,6 +60,7 @@ export class OrderService {
     private readonly _translationService: ContentTranslationService,
     private readonly configService: ConfigService,
     private readonly invoicePdfService: InvoicePdfService,
+    private readonly shippingService: ShippingService,
   ) {}
 
   private createGuestTrackingUrl(token: string): string {
@@ -132,8 +140,10 @@ export class OrderService {
       translatedProducts.map((product) => [product.id, product]),
     );
     const address = order.shippingAddress;
+    let itemsTotal = 0;
     const items = (order.items ?? []).map((item) => {
       const unit = Number(item.price) || 0;
+      itemsTotal += unit * item.quantity;
       const product = item.productVariant?.product;
       const productName = product
         ? productsById.get(product.id)?.translations?.cz?.name || product.name
@@ -156,7 +166,7 @@ export class OrderService {
       issueDate: formatInvoiceDate(order.createdAt),
       supplyDate: '[TODO: datum dodání / uskutečnění zdanitelného plnění]',
       dueDate: '[TODO: datum splatnosti]',
-      paymentMethod: '[TODO: způsob úhrady není uložen u objednávky]',
+      paymentMethod: this.paymentMethodLabel(order.paymentMethod),
       paymentReference: '[TODO: variabilní symbol]',
       vatStatus: '[TODO: ověřit plátcovství DPH]',
       seller: {
@@ -179,10 +189,33 @@ export class OrderService {
         businessIds: '[TODO: IČO/DIČ kupujícího, pokud je kupujícím firma]',
       },
       items,
-      itemsTotal: formatInvoiceMoney(Number(order.total)),
-      shipping: '[TODO: zvolená doprava a její cena nejsou uloženy]',
-      totalDue: '[TODO: konečná částka včetně dopravy]',
+      itemsTotal: formatInvoiceMoney(itemsTotal),
+      shipping: this.shippingLabel(order),
+      totalDue: formatInvoiceMoney(Number(order.total)),
     };
+  }
+
+  private paymentMethodLabel(method: PaymentMethod | null | undefined): string {
+    switch (method) {
+      case PaymentMethod.CARD:
+        return 'Platba kartou online';
+      default:
+        return '[TODO: způsob úhrady]';
+    }
+  }
+
+  private shippingLabel(order: Order): string {
+    const price = formatInvoiceMoney(Number(order.shippingPrice) || 0);
+    switch (order.shippingMethod) {
+      case ShippingMethod.PACKETA_PICKUP_POINT:
+        return `Packeta - výdejní místo (${price})`;
+      case ShippingMethod.PACKETA_ZBOX:
+        return `Packeta - Z-BOX (${price})`;
+      case ShippingMethod.PACKETA_HOME:
+        return `Packeta - doručení domů (${price})`;
+      default:
+        return `Doprava (${price})`;
+    }
   }
 
   // @desc Create a new order
@@ -218,7 +251,12 @@ export class OrderService {
       }
     }
 
-    if (!createOrderDto.addressId && !createOrderDto.manualAddress) {
+    // Pickup points and Z-BOXes collect no street address: the parcel goes to
+    // the branch. A street address is only required for home delivery.
+    const requiresAddress =
+      createOrderDto.shippingMethod === ShippingMethod.PACKETA_HOME;
+
+    if (requiresAddress && !createOrderDto.addressId && !createOrderDto.manualAddress) {
       throw new BadRequestException(
         apiError(ErrorCode.ORDER_ADDRESS_REQUIRED),
       );
@@ -245,6 +283,49 @@ export class OrderService {
       );
     }
 
+    const shippingMethod = createOrderDto.shippingMethod;
+    const pickupMethod = isPickupShippingMethod(shippingMethod);
+
+    if (pickupMethod && !createOrderDto.pickupPointId) {
+      throw new BadRequestException(
+        apiError(ErrorCode.SHIPPING_PICKUP_POINT_REQUIRED),
+      );
+    }
+    if (!pickupMethod && createOrderDto.pickupPointId) {
+      throw new BadRequestException(
+        apiError(ErrorCode.SHIPPING_METHOD_INVALID),
+      );
+    }
+
+    // Cheap pre-check before opening the transaction: overall weight and the
+    // authoritative (server-side) pickup point validation.
+    const preloadedVariants = await this._dataSource
+      .getRepository(ProductVariant)
+      .find({
+        where: {
+          id: In(createOrderDto.items.map((item) => item.productVariantId)),
+        },
+        select: ['id', 'weightGrams'],
+      });
+    const weightByVariant = new Map(
+      preloadedVariants.map((variant) => [variant.id, variant.weightGrams]),
+    );
+    const estimatedWeightKg = this.shippingService.calculateWeightKg(
+      createOrderDto.items.map((item) => ({
+        weightGrams: weightByVariant.get(item.productVariantId) ?? 0,
+        quantity: item.quantity,
+      })),
+    );
+    this.shippingService.assertWeightAllowed(shippingMethod, estimatedWeightKg);
+
+    const pickupPoint = pickupMethod
+      ? await this.shippingService.validatePickupPoint(
+          shippingMethod,
+          createOrderDto.pickupPointId!,
+          estimatedWeightKg,
+        )
+      : null;
+
     const guestTrackingToken = isGuest
       ? randomBytes(32).toString('base64url')
       : null;
@@ -264,24 +345,6 @@ export class OrderService {
       let zipCode: string;
       let phoneNumber: string;
 
-      if (createOrderDto.addressId) {
-        const address = await queryRunner.manager.findOne(Address, {
-          where: { id: createOrderDto.addressId, user: { id: userId } },
-        });
-        if (!address) {
-          throw new NotFoundException(apiError(ErrorCode.ADDRESS_NOT_FOUND));
-        }
-        street = address.street;
-        streetNumber = address.streetNumber;
-        city = address.city;
-        zipCode = address.zipCode;
-      } else {
-        street = createOrderDto.manualAddress.street;
-        streetNumber = createOrderDto.manualAddress.streetNumber;
-        city = createOrderDto.manualAddress.city;
-        zipCode = createOrderDto.manualAddress.zipCode;
-      }
-
       if (createOrderDto.phoneNumberId) {
         const savedPhoneNumber = await queryRunner.manager.findOne(
           PhoneNumber,
@@ -300,8 +363,34 @@ export class OrderService {
         phoneNumber = manualPhoneNumber!;
       }
 
+      if (createOrderDto.addressId) {
+        const address = await queryRunner.manager.findOne(Address, {
+          where: { id: createOrderDto.addressId, user: { id: userId } },
+        });
+        if (!address) {
+          throw new NotFoundException(apiError(ErrorCode.ADDRESS_NOT_FOUND));
+        }
+        street = address.street;
+        streetNumber = address.streetNumber;
+        city = address.city;
+        zipCode = address.zipCode;
+      } else if (createOrderDto.manualAddress) {
+        street = createOrderDto.manualAddress.street;
+        streetNumber = createOrderDto.manualAddress.streetNumber;
+        city = createOrderDto.manualAddress.city;
+        zipCode = createOrderDto.manualAddress.zipCode;
+      } else {
+        // Pickup / Z-BOX without a billing address: keep the branch address as
+        // the shipment destination so mails and the admin view stay useful.
+        street = pickupPoint?.street ?? '';
+        streetNumber = '';
+        city = pickupPoint?.city ?? '';
+        zipCode = pickupPoint?.zip ?? '';
+      }
+
       let total = 0;
       const orderItems: OrderItem[] = [];
+      const weightEntries: Array<{ weightGrams: number; quantity: number }> = [];
 
       for (const item of createOrderDto.items) {
         const variant = await queryRunner.manager
@@ -339,6 +428,10 @@ export class OrderService {
         );
         const itemTotal = unitPrice * item.quantity;
         total += itemTotal;
+        weightEntries.push({
+          weightGrams: variant.weightGrams,
+          quantity: item.quantity,
+        });
 
         const orderItem = queryRunner.manager.create(OrderItem, {
           quantity: item.quantity,
@@ -350,6 +443,14 @@ export class OrderService {
       }
 
       total = Math.round(total * 100) / 100;
+      const itemsTotal = total;
+      const weightKg = this.shippingService.calculateWeightKg(weightEntries);
+      this.shippingService.assertWeightAllowed(shippingMethod, weightKg);
+      const shippingPrice = this.shippingService.priceFor(
+        shippingMethod,
+        itemsTotal,
+      );
+      const orderTotal = Math.round((itemsTotal + shippingPrice) * 100) / 100;
 
       const shippingAddress = queryRunner.manager.create(OrderShippingAddress, {
         street,
@@ -361,7 +462,10 @@ export class OrderService {
 
       const order = queryRunner.manager.create(Order, {
         orderNumber: await generateOrderNumber(queryRunner),
-        total,
+        total: orderTotal,
+        shippingMethod,
+        shippingPrice,
+        paymentMethod: createOrderDto.paymentMethod ?? PaymentMethod.CARD,
         emailLanguage: createOrderDto.language ?? 'en',
         user: userId ? { id: userId } : null,
         guestEmail: isGuest ? createOrderDto.guestEmail : null,
@@ -377,6 +481,18 @@ export class OrderService {
       });
 
       await queryRunner.manager.save(Order, order);
+
+      const shipment = this.shippingService.buildShipmentEntity(
+        queryRunner.manager,
+        order,
+        {
+          method: shippingMethod,
+          pickupPoint,
+          weightKg,
+          declaredValue: orderTotal,
+        },
+      );
+      await queryRunner.manager.save(OrderShipment, shipment);
       const customer = userId
         ? await queryRunner.manager.findOne(Users, { where: { id: userId } })
         : null;
@@ -443,7 +559,7 @@ export class OrderService {
           ref: order.orderNumber,
           clientName: customerName,
           items: emailItems,
-          totalTTC: total,
+          totalTTC: orderTotal,
           savings: Math.round(savings * 100) / 100,
           invoice,
           ...(guestTrackingToken
@@ -634,6 +750,7 @@ export class OrderService {
       .leftJoin('productVariant.product', 'product')
       .addSelect(['product.id', 'product.name'])
       .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
+      .leftJoinAndSelect('order.shipment', 'shipment')
       .leftJoin('order.user', 'user')
       .addSelect(['user.id', 'user.firstName', 'user.lastName', 'user.email']);
 
@@ -666,18 +783,24 @@ export class OrderService {
 
   // @desc Get order by ID
   // @route GET /order/:id
-  async findOrderById(orderId: string) {
-    const order = await this._orderRepo
+  async findOrderById(orderId: string, userId?: string, isAdmin = false) {
+    const qb = this._orderRepo
       .createQueryBuilder('order')
       .withDeleted()
       .leftJoinAndSelect('order.items', 'items')
       .leftJoinAndSelect('items.productVariant', 'productVariant')
       .leftJoinAndSelect('productVariant.product', 'product')
       .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
+      .leftJoinAndSelect('order.shipment', 'shipment')
       .leftJoin('order.user', 'user')
       .addSelect(['user.id', 'user.firstName', 'user.lastName', 'user.email'])
-      .where('order.id = :orderId', { orderId })
-      .getOne();
+      .where('order.id = :orderId', { orderId });
+
+    if (!isAdmin) {
+      qb.andWhere('user.id = :userId', { userId });
+    }
+
+    const order = await qb.getOne();
 
     if (!order) {
       throw new NotFoundException(
@@ -720,6 +843,9 @@ export class OrderService {
     }
     await this._orderRepo.save(order);
     this.emitOrderStatusUpdated(order);
+    if (dto.status === OrderStatus.CONFIRMED) {
+      await this.shippingService.onOrderConfirmed(order.id);
+    }
 
     return {
       message: 'Order status updated successfully.',
@@ -737,9 +863,6 @@ export class OrderService {
       });
       if (ordersToCancel.length !== ids.length) {
         throw new NotFoundException(apiError(ErrorCode.ORDER_NONE_FOUND));
-      }
-      if (ordersToCancel.some((order) => order.status !== OrderStatus.PENDING)) {
-        throw new BadRequestException(apiError(ErrorCode.ORDER_NOT_PENDING));
       }
 
       for (const order of ordersToCancel) {
@@ -777,6 +900,12 @@ export class OrderService {
       this.emitOrderStatusUpdated(order);
     }
 
+    if (dto.status === OrderStatus.CONFIRMED) {
+      for (const order of orders) {
+        await this.shippingService.onOrderConfirmed(order.id);
+      }
+    }
+
     return {
       message: `${orders.length} order(s) status updated successfully.`,
       httpStatus: HttpStatus.OK,
@@ -809,7 +938,7 @@ export class OrderService {
     }
   }
 
-  // @desc Cancel pending order
+  // @desc Cancel an order at any stage
   // @route PATCH /order/:id/cancel
   async cancelOrder(
     orderId: string,
@@ -835,8 +964,15 @@ export class OrderService {
       );
     }
 
-    if (order.status !== 'PENDING') {
-      throw new BadRequestException(apiError(ErrorCode.ORDER_NOT_PENDING));
+    // Cancelling twice must not restore stock twice.
+    if (order.status === OrderStatus.CANCELLED) {
+      this.logger.log(
+        `Cancel request for order ${order.orderNumber} ignored: already cancelled.`,
+      );
+      return {
+        message: 'Order is already cancelled.',
+        httpStatus: HttpStatus.OK,
+      };
     }
 
     const queryRunner = this._dataSource.createQueryRunner();
@@ -844,6 +980,28 @@ export class OrderService {
     await queryRunner.startTransaction();
 
     try {
+      // Conditional update: only one concurrent request can win the transition.
+      const cancellation = await queryRunner.manager
+        .createQueryBuilder()
+        .update(Order)
+        .set({ status: OrderStatus.CANCELLED })
+        .where('id = :orderId', { orderId })
+        .andWhere('status != :cancelled', {
+          cancelled: OrderStatus.CANCELLED,
+        })
+        .execute();
+
+      if (!cancellation.affected) {
+        await queryRunner.rollbackTransaction();
+        this.logger.log(
+          `Cancel request for order ${order.orderNumber} ignored: already cancelled by a concurrent request.`,
+        );
+        return {
+          message: 'Order is already cancelled.',
+          httpStatus: HttpStatus.OK,
+        };
+      }
+
       for (const item of order.items) {
         const variant = await queryRunner.manager
           .createQueryBuilder(ProductVariant, 'variant')
@@ -858,10 +1016,27 @@ export class OrderService {
         }
       }
 
-      order.status = 'CANCELLED' as any;
-      await queryRunner.manager.save(Order, order);
       await queryRunner.commitTransaction();
 
+      order.status = OrderStatus.CANCELLED;
+      this.logger.log(
+        `Order ${order.orderNumber} (${orderId}) was cancelled by ${
+          isAdmin ? 'an admin' : 'the customer'
+        }; stock restored for ${order.items.length} line(s).`,
+      );
+      try {
+        await this.shippingService.onOrderCancelled(orderId);
+      } catch (shippingError) {
+        // The order is already cancelled; never fail the request because the
+        // provider-side cleanup failed. The shipment stays visible to the admin.
+        this.logger.error(
+          `Order ${orderId} was cancelled but shipment cleanup failed: ${
+            shippingError instanceof Error
+              ? shippingError.message
+              : String(shippingError)
+          }`,
+        );
+      }
       this.emitOrderStatusUpdated(order);
 
       return {
@@ -869,7 +1044,9 @@ export class OrderService {
         httpStatus: HttpStatus.OK,
       };
     } catch (error) {
-      await queryRunner.rollbackTransaction();
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
       throw error;
     } finally {
       await queryRunner.release();

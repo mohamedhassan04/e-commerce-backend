@@ -126,6 +126,7 @@ export class ProductService {
             price: v.price,
             stock: v.stock ?? 0,
             sku: v.sku,
+            weightGrams: v.weightGrams ?? 0,
             order: index,
             product: savedProduct,
           }),
@@ -242,6 +243,7 @@ export class ProductService {
             match.price = v.price;
             match.stock = v.stock ?? 0;
             match.sku = v.sku;
+            match.weightGrams = v.weightGrams ?? 0;
             match.order = i;
           }
         }
@@ -261,6 +263,7 @@ export class ProductService {
               price: v.price,
               stock: v.stock ?? 0,
               sku: v.sku,
+              weightGrams: v.weightGrams ?? 0,
               order: i,
               product: product,
             });

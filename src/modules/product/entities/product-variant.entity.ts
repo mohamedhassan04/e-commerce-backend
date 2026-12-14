@@ -27,6 +27,10 @@ export class ProductVariant extends Node {
   @Column({ name: 'stock', type: 'int', default: 0 })
   stock: number;
 
+  /** Unit weight in grams, used for the Packeta weight filter and packet weight. */
+  @Column({ name: 'weight_grams', type: 'int', default: 0 })
+  weightGrams: number;
+
   @DeleteDateColumn({ name: 'deleted_at', type: 'timestamp', nullable: true })
   deletedAt: Date | null;
 

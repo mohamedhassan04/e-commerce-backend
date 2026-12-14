@@ -6,6 +6,7 @@ import { OrderModule } from 'src/modules/order/order.module';
 import { ProductModule } from 'src/modules/product/product.module';
 import { PromoPopupModule } from 'src/modules/promo-popup/promo-popup.module';
 import { PromoSectionModule } from 'src/modules/promo-section/promo-section.module';
+import { ShippingModule } from 'src/modules/shipping/shipping.module';
 import { StatsModule } from 'src/modules/stats/stats.module';
 import { UsersModule } from 'src/modules/users/users.module';
 import { WithdrawModule } from 'src/modules/withdraw/withdraw.module';
@@ -19,6 +20,7 @@ export const AllModules = [
   HeroSectionModule,
   PromoPopupModule,
   PromoSectionModule,
+  ShippingModule,
   StatsModule,
   WithdrawModule,
   ContactsModule,

@@ -7,6 +7,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { MailerModule } from '@nestjs-modules/mailer';
 import { EventEmitterModule } from '@nestjs/event-emitter';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ContentTranslationModule } from './shared/node/content-translation.module';
 
 @Module({
@@ -18,6 +19,7 @@ import { ContentTranslationModule } from './shared/node/content-translation.modu
     TypeOrmModule.forRoot(configService.getTypeOrmConfig()),
     MailerModule.forRoot(configService.smtpEmailConfig()),
     EventEmitterModule.forRoot(),
+    ScheduleModule.forRoot(),
     ThrottlerModule.forRoot(configService.getThrottlerConfig()),
     ...AllModules,
     ContentTranslationModule,

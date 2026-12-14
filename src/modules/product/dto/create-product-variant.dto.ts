@@ -52,4 +52,17 @@ export class CreateProductVariantDto {
   @IsString()
   @MaxLength(100)
   sku?: string;
+
+  @ApiPropertyOptional({
+    type: 'number',
+    example: 800,
+    description:
+      'Unit weight in grams. Used for Packeta weight filtering and packet weight.',
+    default: 0,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Type(() => Number)
+  weightGrams?: number;
 }
