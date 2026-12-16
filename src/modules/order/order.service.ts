@@ -26,6 +26,7 @@ import { ValidateCartStockDto } from './dto/validate-cart-stock.dto';
 import { ProductQueryDto } from 'src/shared/dto/pagination-query.dto';
 import { OrderQueryDto } from './dto/order-query.dto';
 import { generateOrderNumber, applyDiscount } from 'src/shared/utils/utils';
+import { normalizeCzechCity } from 'src/shared/utils/czech-city';
 import { OrderCreatedEvent } from './events/order-created.event';
 import { OrderStatusUpdatedEvent } from './events/order-status-updated.event';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
@@ -386,6 +387,12 @@ export class OrderService {
         streetNumber = '';
         city = pickupPoint?.city ?? '';
         zipCode = pickupPoint?.zip ?? '';
+      }
+
+      // Address city values are regions: always store the full Czech name
+      // (never a code like "PHA" or an English name), whatever the site language.
+      if (createOrderDto.addressId || createOrderDto.manualAddress) {
+        city = normalizeCzechCity(city);
       }
 
       let total = 0;

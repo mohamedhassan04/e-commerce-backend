@@ -26,6 +26,7 @@ import {
   CURRENT_TERMS_VERSION,
 } from './legal-consent.constants';
 import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
+import { normalizeCzechCity } from 'src/shared/utils/czech-city';
 
 @Injectable()
 export class UsersService {
@@ -168,6 +169,7 @@ export class UsersService {
     const addressEntities = addresses.map((addr) =>
       this.dataSource.manager.create(Address, {
         ...addr,
+        city: normalizeCzechCity(addr.city),
         user,
       }),
     );
@@ -203,6 +205,9 @@ export class UsersService {
     }
 
     Object.assign(address, dto);
+    if (dto.city !== undefined) {
+      address.city = normalizeCzechCity(dto.city);
+    }
     await this.dataSource.manager.save(address);
 
     return {
