@@ -17,6 +17,7 @@ import { ShipmentEvent } from './entities/shipment-event.entity';
 import { Order } from '../order/entities/order.entity';
 import { OrderStatus } from 'src/shared/enum/enum.type';
 import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
+import { normalizeCzechPhone } from 'src/shared/utils/czech-phone';
 import { OrderStatusUpdatedEvent } from '../order/events/order-status-updated.event';
 import {
   PACKETA_DELIVERED_STATUS_CODE,
@@ -940,16 +941,5 @@ export function sanitizePacketaName(value: string): string {
 }
 
 export function normalizePhone(value: string | null | undefined): string | undefined {
-  const raw = (value ?? '').trim();
-  if (!raw) return undefined;
-
-  const digits = raw.replace(/\D/g, '');
-  if (!digits) return undefined;
-
-  if (digits.length === 9) return `+420${digits}`;
-  if (digits.startsWith('420') && digits.length === 12) return `+${digits}`;
-  if (digits.startsWith('00420') && digits.length === 14) {
-    return `+${digits.slice(2)}`;
-  }
-  return `+${digits}`;
+  return normalizeCzechPhone(value);
 }

@@ -27,6 +27,7 @@ import {
 } from './legal-consent.constants';
 import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
 import { normalizeCzechCity } from 'src/shared/utils/czech-city';
+import { normalizeCzechPhone } from 'src/shared/utils/czech-phone';
 
 @Injectable()
 export class UsersService {
@@ -239,6 +240,8 @@ export class UsersService {
     const phoneEntities = phoneNumbers.map((phone) =>
       this.dataSource.manager.create(PhoneNumber, {
         ...phone,
+        phoneNumber:
+          normalizeCzechPhone(phone.phoneNumber) ?? phone.phoneNumber,
         user,
       }),
     );
@@ -274,6 +277,10 @@ export class UsersService {
     }
 
     Object.assign(phone, dto);
+    if (dto.phoneNumber !== undefined) {
+      phone.phoneNumber =
+        normalizeCzechPhone(dto.phoneNumber) ?? dto.phoneNumber;
+    }
     await this.dataSource.manager.save(phone);
 
     return {
