@@ -27,7 +27,6 @@ import { ProductQueryDto } from 'src/shared/dto/pagination-query.dto';
 import { OrderQueryDto } from './dto/order-query.dto';
 import { generateOrderNumber, applyDiscount } from 'src/shared/utils/utils';
 import { normalizeCzechCity } from 'src/shared/utils/czech-city';
-import { normalizeCzechPhone } from 'src/shared/utils/czech-phone';
 import { OrderCreatedEvent } from './events/order-created.event';
 import { OrderStatusUpdatedEvent } from './events/order-status-updated.event';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
@@ -285,16 +284,6 @@ export class OrderService {
       );
     }
 
-    // Czech numbers must be 9 digits (optionally prefixed with +420 / 00420).
-    const normalizedManualPhone = manualPhoneNumber
-      ? normalizeCzechPhone(manualPhoneNumber)
-      : undefined;
-    if (manualPhoneNumber && !normalizedManualPhone) {
-      throw new BadRequestException(
-        apiError(ErrorCode.ORDER_PHONE_INVALID),
-      );
-    }
-
     const shippingMethod = createOrderDto.shippingMethod;
     const pickupMethod = isPickupShippingMethod(shippingMethod);
 
@@ -370,11 +359,9 @@ export class OrderService {
         if (!savedPhoneNumber) {
           throw new NotFoundException(apiError(ErrorCode.PHONE_NOT_FOUND));
         }
-        phoneNumber =
-          normalizeCzechPhone(savedPhoneNumber.phoneNumber) ??
-          savedPhoneNumber.phoneNumber;
+        phoneNumber = savedPhoneNumber.phoneNumber;
       } else {
-        phoneNumber = normalizedManualPhone!;
+        phoneNumber = manualPhoneNumber!;
       }
 
       if (createOrderDto.addressId) {
