@@ -252,8 +252,9 @@ export class OrderService {
       }
     }
 
-    // Pickup points and Z-BOXes collect no street address: the parcel goes to
-    // the branch. A street address is only required for home delivery.
+    // Pickup points and Z-BOXes deliver to the branch, so the customer's
+    // billing address is optional there (the branch address is used on the
+    // invoice when none is chosen). Home delivery always needs an address.
     const requiresAddress =
       createOrderDto.shippingMethod === ShippingMethod.PACKETA_HOME;
 
@@ -381,8 +382,8 @@ export class OrderService {
         city = createOrderDto.manualAddress.city;
         zipCode = createOrderDto.manualAddress.zipCode;
       } else {
-        // Pickup / Z-BOX without a billing address: keep the branch address as
-        // the shipment destination so mails and the admin view stay useful.
+        // Pickup / Z-BOX without a billing address: use the branch address as
+        // the order address so the invoice and admin view stay useful.
         street = pickupPoint?.street ?? '';
         streetNumber = '';
         city = pickupPoint?.city ?? '';
