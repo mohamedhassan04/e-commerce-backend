@@ -9,7 +9,12 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import { createHash, randomBytes } from 'crypto';
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from 'crypto';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderShippingAddress } from './entities/order-shipping-address.entity';
@@ -29,6 +34,7 @@ import { generateOrderNumber, applyDiscount } from 'src/shared/utils/utils';
 import { normalizeCzechCity } from 'src/shared/utils/czech-city';
 import { OrderCreatedEvent } from './events/order-created.event';
 import { OrderStatusUpdatedEvent } from './events/order-status-updated.event';
+import { OrderStatusUpdateEmailData } from 'src/shared/send-mail/templates/order-status-update';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { OrderStatus } from 'src/shared/enum/enum.type';
 import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
@@ -528,48 +534,11 @@ export class OrderService {
 
       if (recipientEmail) {
         const emailLanguage = createOrderDto.language ?? 'en';
-        const translatedProducts = await this._translationService.attach(
-          'product',
-          orderItems
-            .map((item) => item.productVariant?.product)
-            .filter((product): product is Product => Boolean(product)),
-        );
-        const productsById = new Map(
-          translatedProducts.map((product) => [product.id, product]),
-        );
-        let savings = 0;
-        const emailItems = orderItems.map((item) => {
-          const unit = Number(item.price) || 0;
-          const originalUnit =
-            item.originalPrice != null ? Number(item.originalPrice) : 0;
-          const hasSaving = originalUnit > unit;
-          if (hasSaving) {
-            savings += (originalUnit - unit) * item.quantity;
-          }
-          const product = item.productVariant?.product;
-          const productName = product
-            ? productsById.get(product.id)?.translations?.[emailLanguage]
-                ?.name || product.name
-            : null;
-          return {
-            productName: productName
-              ? `${productName} ${item.productVariant?.size || ''}`.trim()
-              : item.productVariant?.size || 'Item',
-            quantity: item.quantity,
-            priceTTC: Math.round(unit * item.quantity * 100) / 100,
-            originalPriceTTC: hasSaving
-              ? Math.round(originalUnit * item.quantity * 100) / 100
-              : null,
-          };
-        });
         orderCreatedEvent = new OrderCreatedEvent(order.id, recipientEmail, {
           language: emailLanguage,
           ref: order.orderNumber,
           clientName: customerName,
-          items: emailItems,
           totalTTC: orderTotal,
-          savings: Math.round(savings * 100) / 100,
-          invoice,
           ...(guestTrackingToken
             ? { guestTrackingUrl: this.createGuestTrackingUrl(guestTrackingToken) }
             : {}),
@@ -646,6 +615,141 @@ export class OrderService {
       filename: `${storedInvoice.invoiceNumber}.pdf`,
       content: await this.invoicePdfService.createPdf(invoiceData),
     };
+  }
+
+  private getInvoiceLinkSecret(): string {
+    return (
+      this.configService.get<string>('INVOICE_TOKEN_SECRET') ||
+      this.configService.get<string>('JWT_SECRET') ||
+      'mamolej-invoice'
+    );
+  }
+
+  /** Builds a public, signed download link for the order invoice PDF. */
+  private createInvoiceDownloadUrl(orderId: string): string {
+    const expiresAt = Date.now() + 180 * 24 * 60 * 60 * 1000;
+    const payload = Buffer.from(`${orderId}.${expiresAt}`).toString(
+      'base64url',
+    );
+    const signature = createHmac('sha256', this.getInvoiceLinkSecret())
+      .update(payload)
+      .digest('base64url');
+    const backendUrl = (
+      this.configService.get<string>('BACKEND_URL') || 'http://localhost:8080'
+    ).replace(/\/+$/, '');
+    const prefix = (this.configService.get<string>('PREFIX') || 'api').replace(
+      /^\/+|\/+$/g,
+      '',
+    );
+    const apiBase = backendUrl.endsWith(`/${prefix}`)
+      ? backendUrl
+      : `${backendUrl}/${prefix}`;
+    return `${apiBase}/order/invoice/${payload}.${signature}`;
+  }
+
+  private verifyInvoiceToken(token: string): string {
+    const invalid = () =>
+      new NotFoundException(apiError(ErrorCode.ORDER_NOT_FOUND));
+    const [payload, signature] = (token || '').split('.');
+    if (!payload || !signature) {
+      throw invalid();
+    }
+
+    const expected = createHmac('sha256', this.getInvoiceLinkSecret())
+      .update(payload)
+      .digest('base64url');
+    const expectedBuffer = Buffer.from(expected);
+    const providedBuffer = Buffer.from(signature);
+    if (
+      expectedBuffer.length !== providedBuffer.length ||
+      !timingSafeEqual(expectedBuffer, providedBuffer)
+    ) {
+      throw invalid();
+    }
+
+    const [orderId, expiresRaw] = Buffer.from(payload, 'base64url')
+      .toString('utf8')
+      .split('.');
+    const expiresAt = Number(expiresRaw);
+    if (!orderId || !Number.isFinite(expiresAt) || expiresAt < Date.now()) {
+      throw invalid();
+    }
+    return orderId;
+  }
+
+  async getInvoicePdfByToken(
+    token: string,
+  ): Promise<{ filename: string; content: Buffer }> {
+    const orderId = this.verifyInvoiceToken(token);
+    return this.getInvoicePdf(orderId);
+  }
+
+  /**
+   * Enriches a delivered-order status email with the invoice attachment data
+   * and a signed download link. Other status emails are returned unchanged.
+   */
+  async prepareDeliveredEmailData(
+    orderId: string,
+    data: OrderStatusUpdateEmailData,
+  ): Promise<OrderStatusUpdateEmailData> {
+    if (data.status !== OrderStatus.DELIVERED) return data;
+
+    let invoice: InvoiceData | undefined;
+    try {
+      invoice = (await this.getInvoiceDataForEmail(orderId)) ?? undefined;
+    } catch (error) {
+      this.logger.error(
+        `Failed to prepare invoice for delivered order ${data.ref}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+
+    return {
+      ...data,
+      ...(invoice ? { invoice } : {}),
+      invoiceDownloadUrl: this.createInvoiceDownloadUrl(orderId),
+    };
+  }
+
+  private async getInvoiceDataForEmail(
+    orderId: string,
+  ): Promise<InvoiceData | null> {
+    const storedInvoice = await this.invoiceRepo.findOne({
+      where: { order: { id: orderId } },
+    });
+    if (storedInvoice) {
+      return storedInvoice.invoiceData as unknown as InvoiceData;
+    }
+
+    const order = await this._orderRepo
+      .createQueryBuilder('order')
+      .withDeleted()
+      .leftJoinAndSelect('order.items', 'items')
+      .leftJoinAndSelect('items.productVariant', 'productVariant')
+      .leftJoinAndSelect('productVariant.product', 'product')
+      .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
+      .leftJoin('order.user', 'user')
+      .addSelect(['user.id', 'user.firstName', 'user.lastName', 'user.email'])
+      .where('order.id = :orderId', { orderId })
+      .getOne();
+    if (!order) return null;
+
+    const customerName = order.user
+      ? `${order.user.firstName} ${order.user.lastName}`
+      : [order.guestFirstName, order.guestLastName].filter(Boolean).join(' ');
+    const invoiceData = await this.buildInvoiceData(
+      order,
+      customerName || null,
+      order.user?.email ?? order.guestEmail,
+    );
+    await this.invoiceRepo.save(
+      this.invoiceRepo.create({
+        invoiceNumber: invoiceData.number,
+        invoiceData: invoiceData as unknown as Record<string, unknown>,
+        order,
+      }),
+    );
+    return invoiceData;
   }
 
   async validateCartStock(dto: ValidateCartStockDto) {

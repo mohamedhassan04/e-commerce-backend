@@ -104,10 +104,30 @@ export class EmailService {
       'order status update email',
       data.ref,
       async () => {
+        const isDelivered = data.status === 'DELIVERED';
+        let attachments:
+          | { filename: string; content: Buffer; contentType: string }[]
+          | undefined;
+        if (isDelivered && data.invoice) {
+          const invoicePdf = await this.invoicePdfService.createPdf(
+            data.invoice,
+          );
+          attachments = [
+            {
+              filename: `${data.invoice.number}.pdf`,
+              content: invoicePdf,
+              contentType: 'application/pdf',
+            },
+          ];
+        }
+        const subject = isDelivered
+          ? `${data.language === 'cz' ? 'Objednávka doručena' : 'Order delivered'} - ${data.ref}`
+          : `${data.language === 'cz' ? 'Aktualizace stavu objednávky' : 'Order Status Update'} - ${data.ref}`;
         await this.mailerService.sendMail({
           to,
-          subject: `${data.language === 'cz' ? 'Aktualizace stavu objednávky' : 'Order Status Update'} - ${data.ref}`,
+          subject,
           html: getOrderStatusUpdateTemplate(data),
+          ...(attachments ? { attachments } : {}),
         });
       },
     );
@@ -118,18 +138,10 @@ export class EmailService {
       'order confirmation email',
       data.ref,
       async () => {
-        const invoicePdf = await this.invoicePdfService.createPdf(data.invoice);
         await this.mailerService.sendMail({
           to,
           subject: `${data.language === 'cz' ? 'Potvrzení objednávky' : 'Order Confirmation'} - ${data.ref}`,
           html: getOrderEmailTemplate(data),
-          attachments: [
-            {
-              filename: `${data.invoice.number}.pdf`,
-              content: invoicePdf,
-              contentType: 'application/pdf',
-            },
-          ],
         });
       },
     );

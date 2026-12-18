@@ -85,6 +85,28 @@ export class OrderController {
     return this.orderService.findAllOrders(query);
   }
 
+  @ApiOperation({
+    summary: 'Download an order invoice PDF using a signed email link',
+  })
+  @ApiNotFoundResponse({ description: 'Invoice link is invalid or expired.' })
+  @Header('Cache-Control', 'no-store, private')
+  @Header('Referrer-Policy', 'no-referrer')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @Get('invoice/:token')
+  async downloadOrderInvoice(
+    @Param('token') token: string,
+    @Res() response: Response,
+  ) {
+    const invoice = await this.orderService.getInvoicePdfByToken(token);
+    response
+      .type('application/pdf')
+      .setHeader(
+        'Content-Disposition',
+        `attachment; filename="${invoice.filename}"`,
+      )
+      .send(invoice.content);
+  }
+
   @ApiOperation({ summary: 'Generate or regenerate an order invoice PDF (admin)' })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
