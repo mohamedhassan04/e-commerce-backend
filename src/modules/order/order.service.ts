@@ -35,6 +35,7 @@ import { normalizeCzechCity } from 'src/shared/utils/czech-city';
 import { OrderCreatedEvent } from './events/order-created.event';
 import { OrderStatusUpdatedEvent } from './events/order-status-updated.event';
 import { OrderStatusUpdateEmailData } from 'src/shared/send-mail/templates/order-status-update';
+import { OrderAdminEmailData } from 'src/shared/send-mail/templates/order-admin';
 import { ContentTranslationService } from 'src/shared/node/content-translation.service';
 import { OrderStatus } from 'src/shared/enum/enum.type';
 import { apiError, ErrorCode } from 'src/shared/errors/error-codes';
@@ -534,15 +535,24 @@ export class OrderService {
 
       if (recipientEmail) {
         const emailLanguage = createOrderDto.language ?? 'en';
-        orderCreatedEvent = new OrderCreatedEvent(order.id, recipientEmail, {
+        const adminData: OrderAdminEmailData = {
           language: emailLanguage,
           ref: order.orderNumber,
-          clientName: customerName,
-          totalTTC: orderTotal,
-          ...(guestTrackingToken
-            ? { guestTrackingUrl: this.createGuestTrackingUrl(guestTrackingToken) }
-            : {}),
-        });
+        };
+        orderCreatedEvent = new OrderCreatedEvent(
+          order.id,
+          recipientEmail,
+          {
+            language: emailLanguage,
+            ref: order.orderNumber,
+            clientName: customerName,
+            totalTTC: orderTotal,
+            ...(guestTrackingToken
+              ? { guestTrackingUrl: this.createGuestTrackingUrl(guestTrackingToken) }
+              : {}),
+          },
+          adminData,
+        );
       }
       await queryRunner.commitTransaction();
     } catch (error) {

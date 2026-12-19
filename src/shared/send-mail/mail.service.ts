@@ -9,6 +9,10 @@ import { getEmailVerificationTemplate } from './templates/activeAccount';
 import { getEmailWelcomeTemplate } from './templates/welcome-email';
 import { getOrderEmailTemplate, OrderEmailData } from './templates/order-email';
 import {
+  getOrderAdminEmailTemplate,
+  OrderAdminEmailData,
+} from './templates/order-admin';
+import {
   getOrderStatusUpdateTemplate,
   OrderStatusUpdateEmailData,
 } from './templates/order-status-update';
@@ -142,6 +146,20 @@ export class EmailService {
           to,
           subject: `${data.language === 'cz' ? 'Potvrzení objednávky' : 'Order Confirmation'} - ${data.ref}`,
           html: getOrderEmailTemplate(data),
+        });
+      },
+    );
+  }
+
+  async sendOrderAdminEmail(to: string, data: OrderAdminEmailData) {
+    await this.logAndRethrow(
+      'order admin notification email',
+      data.ref,
+      async () => {
+        await this.mailerService.sendMail({
+          to,
+          subject: `${data.language === 'cz' ? 'Nová objednávka' : 'New order'} - ${data.ref}`,
+          html: getOrderAdminEmailTemplate(data),
         });
       },
     );

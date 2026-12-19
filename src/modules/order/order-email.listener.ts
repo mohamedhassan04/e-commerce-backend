@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { EmailService } from 'src/shared/send-mail/mail.service';
 import { OrderService } from './order.service';
@@ -12,6 +13,7 @@ export class OrderEmailListener {
   constructor(
     private readonly emailService: EmailService,
     private readonly orderService: OrderService,
+    private readonly configService: ConfigService,
   ) {}
 
   @OnEvent('order.created', { async: true, suppressErrors: true })
@@ -24,6 +26,23 @@ export class OrderEmailListener {
     } catch (error) {
       this.logger.error(
         `Failed to send order confirmation email for order ${event.orderId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+
+    const adminEmail = this.configService.get<string>('ADMIN_EMAIL');
+    if (!adminEmail) {
+      this.logger.warn(
+        'ADMIN_EMAIL is not configured; skipping order admin notification.',
+      );
+      return;
+    }
+
+    try {
+      await this.emailService.sendOrderAdminEmail(adminEmail, event.adminData);
+    } catch (error) {
+      this.logger.error(
+        `Failed to send order admin notification for order ${event.orderId}`,
         error instanceof Error ? error.stack : String(error),
       );
     }
