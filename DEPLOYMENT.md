@@ -108,3 +108,4 @@ If you changed `POSTGRES_USER` or `POSTGRES_DATABASE`, use those values instead.
 - TypeORM schema synchronization is disabled. Ensure reviewed migrations exist and run successfully before deploying an empty database.
 - PostgreSQL's Compose image initializes its data directory only on first startup. Changing `POSTGRES_USER`, `POSTGRES_PASSWORD`, or `POSTGRES_DATABASE` later does not update an existing database; update roles/database deliberately and keep backups.
 - `deploy/nginx/default.conf` is the host Nginx site config. It proxies `/api/` to the loopback-only API port and serves `/uploads/` directly from the VPS directory.
+- Invoice PDFs are rendered in-process with PDFKit using bundled Carlito/Caladea fonts, so the API image no longer needs Chromium or system libraries.
