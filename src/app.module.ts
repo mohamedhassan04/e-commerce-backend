@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { SentryModule } from '@sentry/nestjs/setup';
 import { AllModules } from './shared/modules';
 import { APP_GUARD } from '@nestjs/core';
 import { configService } from './config/config.service';
@@ -12,6 +13,7 @@ import { ContentTranslationModule } from './shared/node/content-translation.modu
 
 @Module({
   imports: [
+    SentryModule.forRoot(),
     ConfigModule.forRoot({
       isGlobal: true, // Makes the config available globally
       envFilePath: '.env', // Specify the .env file path

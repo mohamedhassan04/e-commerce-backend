@@ -147,6 +147,23 @@ class ConfigService {
       },
     };
   }
+
+  // Method to get the Sentry configuration
+  get sentryConfig() {
+    const isProduction = this.getValue('NODE_ENV', false) === 'production';
+
+    return {
+      dsn: this.getValue('SENTRY_DSN', false) || undefined,
+      environment:
+        this.getValue('SENTRY_ENVIRONMENT', false) ||
+        this.getValue('NODE_ENV', false) ||
+        'development',
+      release: this.getValue('SENTRY_RELEASE', false) || undefined,
+      // Sample every trace locally; keep production at 10%.
+      tracesSampleRate: isProduction ? 0.1 : 1.0,
+      profileSessionSampleRate: isProduction ? 0.1 : 1.0,
+    };
+  }
 }
 
 // Create an instance of ConfigService using environment variables and ensure required keys are present

@@ -18,6 +18,8 @@ Prepare `.env.prod` locally from `.env.example` and replace all sample credentia
 
 The app requires SMTP settings at startup. Fill in the values for your mail provider even if you are not testing email yet. Make sure `FRONTEND_PATH` matches `https://www.mamolej.cz` exactly. Host Nginx needs read access to public image files, hence the uploads directory's readable mode.
 
+Sentry configuration lives in `.env.prod` as well: keep `SENTRY_DSN` and `SENTRY_ENVIRONMENT=production`. No Sentry auth token or upload step is needed: `nest build` emits source maps (with inline sources) into `dist`, those files ship inside the Docker image, and the container starts Node with `--enable-source-maps`, so stack traces map back to the TypeScript sources at runtime. `SENTRY_RELEASE` is optional: when it is left unset, each Docker build generates a unique `mamolej-api@<UTC timestamp>` release and bakes it into the image (`.sentry-release`), so events from each manual deploy are grouped under their own release. Never commit `.env.prod`.
+
 ## 2. Upload and deploy without Git on the VPS
 
 From Windows, use WSL for `rsync`. Replace `deploy` and `VPS_HOST` with your SSH username and VPS IP or hostname. Sync backend source while excluding Git metadata, dependencies, build output, uploads, and all env files. The remote `.env.prod` and host uploads folder stay out of the sync:
@@ -109,3 +111,5 @@ If you changed `POSTGRES_USER` or `POSTGRES_DATABASE`, use those values instead.
 - PostgreSQL's Compose image initializes its data directory only on first startup. Changing `POSTGRES_USER`, `POSTGRES_PASSWORD`, or `POSTGRES_DATABASE` later does not update an existing database; update roles/database deliberately and keep backups.
 - `deploy/nginx/default.conf` is the host Nginx site config. It proxies `/api/` to the loopback-only API port and serves `/uploads/` directly from the VPS directory.
 - Invoice PDFs are rendered in-process with PDFKit using bundled Carlito/Caladea fonts, so the API image no longer needs Chromium or system libraries.
+- Because deployment is manual (rsync + `docker compose`), the Sentry release is generated inside the Docker build and stored in `/app/.sentry-release`; `docker/entrypoint.sh` exports it as `SENTRY_RELEASE` unless one is already set. Rebuild the image for each deployment so each one gets its own release.
+- Production stack traces stay readable without a Sentry upload step: `dist/*.js.map` files are included in the image and Node runs with `--enable-source-maps` in the container.

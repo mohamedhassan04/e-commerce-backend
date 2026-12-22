@@ -5,8 +5,15 @@ set -eu
 : "${UPLOADS_DIR:=/app/uploads}"
 export PORT UPLOADS_DIR
 
+# Fall back to the release generated during the Docker build so each manual
+# deployment is reported under its own release.
+if [ -z "${SENTRY_RELEASE:-}" ] && [ -f .sentry-release ]; then
+  SENTRY_RELEASE="$(cat .sentry-release)"
+  export SENTRY_RELEASE
+fi
+
 if [ "$#" -eq 0 ]; then
-  set -- node dist/main.js
+  set -- node --enable-source-maps dist/main.js
 fi
 
 if [ ! -d "$UPLOADS_DIR" ]; then

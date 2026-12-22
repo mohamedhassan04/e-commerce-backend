@@ -1,6 +1,10 @@
 import { WinstonModule } from 'nest-winston';
 import * as winston from 'winston';
+import Transport from 'winston-transport';
+import { createSentryWinstonTransport } from '@sentry/nestjs';
 import { blue, cyan, italic, yellowBright } from 'colorette';
+
+const SentryWinstonTransport = createSentryWinstonTransport(Transport);
 
 const alignColorsAndTime = winston.format.combine(
   winston.format.label({
@@ -25,5 +29,6 @@ export const winstonLogger = WinstonModule.createLogger({
     new winston.transports.Console({
       format: alignColorsAndTime,
     }),
+    new SentryWinstonTransport(),
   ],
 });
