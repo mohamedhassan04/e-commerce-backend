@@ -827,21 +827,48 @@ export class OrderService {
     const limit = Number(query.limit) || 10;
     const skip = (page - 1) * limit;
 
-    const qb = this._orderRepo
+    // Paginate on the orders table only. Joining one-to-many relations in a
+    // getManyAndCount() query forces TypeORM to build a DISTINCT id subquery
+    // over the joined rows, and the count query scans every join even though
+    // it only needs tb_orders. Fetch the page ids + total first, then load
+    // the relations for those few orders.
+    const idQuery = this._orderRepo
       .createQueryBuilder('order')
-      .withDeleted()
-      .leftJoinAndSelect('order.items', 'items')
-      .leftJoin('items.productVariant', 'productVariant')
-      .addSelect(['productVariant.id', 'productVariant.size'])
-      .leftJoin('productVariant.product', 'product')
-      .addSelect(['product.id', 'product.name'])
-      .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
-      .where('order.user.id = :userId', { userId })
+      .select('order.id', 'id')
+      .where('order.user_id = :userId', { userId })
       .orderBy('order.createdAt', 'DESC')
-      .skip(skip)
-      .take(limit);
+      .offset(skip)
+      .limit(limit);
 
-    const [data, total] = await qb.getManyAndCount();
+    const countQuery = this._orderRepo
+      .createQueryBuilder('order')
+      .where('order.user_id = :userId', { userId });
+
+    const [idRows, total] = await Promise.all([
+      idQuery.getRawMany<{ id: string }>(),
+      countQuery.getCount(),
+    ]);
+
+    const ids = idRows.map((row) => row.id);
+    let data: Order[] = [];
+    if (ids.length) {
+      const orders = await this._orderRepo
+        .createQueryBuilder('order')
+        .withDeleted()
+        .leftJoinAndSelect('order.items', 'items')
+        .leftJoin('items.productVariant', 'productVariant')
+        .addSelect(['productVariant.id', 'productVariant.size'])
+        .leftJoin('productVariant.product', 'product')
+        .addSelect(['product.id', 'product.name'])
+        .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
+        .where('order.id IN (:...ids)', { ids })
+        .orderBy('order.createdAt', 'DESC')
+        .getMany();
+      const byId = new Map(orders.map((order) => [order.id, order]));
+      data = ids
+        .map((id) => byId.get(id))
+        .filter((order): order is Order => Boolean(order));
+    }
     await this.attachOrderProductTranslations(data);
 
     return {
@@ -863,32 +890,53 @@ export class OrderService {
     const limit = Number(query.limit) || 10;
     const skip = (page - 1) * limit;
 
-    const qb = this._orderRepo
+    const idQuery = this._orderRepo
       .createQueryBuilder('order')
-      .withDeleted()
-      .leftJoinAndSelect('order.items', 'items')
-      .leftJoin('items.productVariant', 'productVariant')
-      .addSelect(['productVariant.id', 'productVariant.size'])
-      .leftJoin('productVariant.product', 'product')
-      .addSelect(['product.id', 'product.name'])
-      .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
-      .leftJoinAndSelect('order.shipment', 'shipment')
-      .leftJoin('order.user', 'user')
-      .addSelect(['user.id', 'user.firstName', 'user.lastName', 'user.email']);
+      .select('order.id', 'id')
+      .orderBy('order.createdAt', 'DESC')
+      .offset(skip)
+      .limit(limit);
+    const countQuery = this._orderRepo.createQueryBuilder('order');
 
     if (query.orderNumber) {
-      qb.andWhere('order.orderNumber ILIKE :orderNumber', {
-        orderNumber: `%${query.orderNumber}%`,
-      });
+      const orderNumber = `%${query.orderNumber}%`;
+      idQuery.andWhere('order.orderNumber ILIKE :orderNumber', { orderNumber });
+      countQuery.andWhere('order.orderNumber ILIKE :orderNumber', { orderNumber });
     }
 
     if (query.status) {
-      qb.andWhere('order.status = :status', { status: query.status });
+      idQuery.andWhere('order.status = :status', { status: query.status });
+      countQuery.andWhere('order.status = :status', { status: query.status });
     }
 
-    qb.orderBy('order.createdAt', 'DESC').skip(skip).take(limit);
+    const [idRows, total] = await Promise.all([
+      idQuery.getRawMany<{ id: string }>(),
+      countQuery.getCount(),
+    ]);
 
-    const [data, total] = await qb.getManyAndCount();
+    const ids = idRows.map((row) => row.id);
+    let data: Order[] = [];
+    if (ids.length) {
+      const orders = await this._orderRepo
+        .createQueryBuilder('order')
+        .withDeleted()
+        .leftJoinAndSelect('order.items', 'items')
+        .leftJoin('items.productVariant', 'productVariant')
+        .addSelect(['productVariant.id', 'productVariant.size'])
+        .leftJoin('productVariant.product', 'product')
+        .addSelect(['product.id', 'product.name'])
+        .leftJoinAndSelect('order.shippingAddress', 'shippingAddress')
+        .leftJoinAndSelect('order.shipment', 'shipment')
+        .leftJoin('order.user', 'user')
+        .addSelect(['user.id', 'user.firstName', 'user.lastName', 'user.email'])
+        .where('order.id IN (:...ids)', { ids })
+        .orderBy('order.createdAt', 'DESC')
+        .getMany();
+      const byId = new Map(orders.map((order) => [order.id, order]));
+      data = ids
+        .map((id) => byId.get(id))
+        .filter((order): order is Order => Boolean(order));
+    }
     await this.attachOrderProductTranslations(data);
 
     return {

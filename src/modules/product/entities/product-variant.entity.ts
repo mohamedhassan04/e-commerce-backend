@@ -14,6 +14,7 @@ import { Product } from './product.entity';
   unique: true,
   where: 'deleted_at IS NULL',
 })
+@Index('IDX_tb_product_variants_product_id', ['product'])
 export class ProductVariant extends Node {
   @Column({ name: 'size', type: 'varchar', length: 50 })
   size: string;

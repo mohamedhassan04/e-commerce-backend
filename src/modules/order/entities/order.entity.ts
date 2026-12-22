@@ -25,6 +25,9 @@ import { OrderShipment } from 'src/modules/shipping/entities/order-shipment.enti
   unique: true,
   where: 'guest_tracking_token_hash IS NOT NULL',
 })
+@Index('IDX_tb_orders_created_at', ['createdAt'])
+@Index('IDX_tb_orders_status_created_at', ['status', 'createdAt'])
+@Index('IDX_tb_orders_user_id_created_at', ['user', 'createdAt'])
 export class Order extends Node {
   @Column({ name: 'order_number', type: 'varchar', length: 30, unique: true })
   orderNumber: string;
