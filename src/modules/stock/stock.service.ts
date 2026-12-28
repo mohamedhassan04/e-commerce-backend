@@ -29,7 +29,10 @@ import {
   StockStatusFilter,
 } from './enums/stock.enums';
 import { ReceiveTracedDto } from './dto/receive-traced.dto';
-import { ReceiveUntracedDto } from './dto/receive-untraced.dto';
+import {
+  ReceiveUntracedDto,
+  STOCK_QUANTITY_MAX,
+} from './dto/receive-untraced.dto';
 import { SetStockDto } from './dto/set-stock.dto';
 import { CreateAdjustmentDto } from './dto/create-adjustment.dto';
 import { StockQueryDto } from './dto/stock-query.dto';
@@ -50,6 +53,19 @@ interface UntracedReceiveOptions {
   movementType?: StockMovementType;
 }
 
+export interface OrderItemAllocationView {
+  id: string;
+  quantity: number;
+  cartonCode: string | null;
+  cartonPosition: number | null;
+  receiptId: string;
+  receiptKind: StockReceiptKind | null;
+  supplierInvoiceNumber: string | null;
+  invoiceDate: string | null;
+  createdAt: Date;
+  returnedAt: Date | null;
+}
+
 @Injectable()
 export class StockService {
   private readonly logger = new Logger(StockService.name);
@@ -64,6 +80,8 @@ export class StockService {
     private readonly _cartonRepo: Repository<StockCarton>,
     @InjectRepository(StockMovement)
     private readonly _movementRepo: Repository<StockMovement>,
+    @InjectRepository(StockAllocation)
+    private readonly _allocationRepo: Repository<StockAllocation>,
     private readonly _translationService: ContentTranslationService,
   ) {}
 
@@ -154,10 +172,7 @@ export class StockService {
     );
   }
 
-  private parseInvoiceDate(invoiceDate: string): {
-    date: string;
-    receivedAt: Date;
-  } {
+  private parseInvoiceDate(invoiceDate: string): string {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(invoiceDate?.trim() ?? '');
     if (!match) {
       throw new BadRequestException(
@@ -167,18 +182,17 @@ export class StockService {
     const year = Number(match[1]);
     const month = Number(match[2]);
     const day = Number(match[3]);
-    const receivedAt = new Date(year, month - 1, day);
+    const probe = new Date(year, month - 1, day);
     if (
-      receivedAt.getFullYear() !== year ||
-      receivedAt.getMonth() !== month - 1 ||
-      receivedAt.getDate() !== day
+      probe.getFullYear() !== year ||
+      probe.getMonth() !== month - 1 ||
+      probe.getDate() !== day
     ) {
       throw new BadRequestException(
         apiError(ErrorCode.STOCK_INVOICE_DATE_INVALID),
       );
     }
-    receivedAt.setHours(0, 0, 0, 0);
-    return { date: `${match[1]}-${match[2]}-${match[3]}`, receivedAt };
+    return `${match[1]}-${match[2]}-${match[3]}`;
   }
 
   private async createUntracedLot(
@@ -220,13 +234,19 @@ export class StockService {
     if (!invoiceNumber) {
       throw new BadRequestException(apiError(ErrorCode.STOCK_INVOICE_REQUIRED));
     }
-    const { date, receivedAt } = this.parseInvoiceDate(dto.invoiceDate);
+    // The invoice date is supplied by the admin for the document, but the goods
+    // physically enter stock when the receive is created, so that is the FIFO
+    // and "received" timestamp.
+    const date = this.parseInvoiceDate(dto.invoiceDate);
+    const receivedAt = new Date();
 
     const quantity = Number(dto.quantity);
     if (!Number.isInteger(quantity) || quantity < 1) {
       throw new BadRequestException(apiError(ErrorCode.STOCK_INVALID_CARTONS));
     }
 
+    const hasCartonSizes =
+      dto.cartonSizes !== undefined && dto.cartonSizes !== null;
     const hasCartonsCount =
       dto.cartonsCount !== undefined && dto.cartonsCount !== null;
     const hasPerCarton =
@@ -234,8 +254,42 @@ export class StockService {
 
     let cartonsCount: number | null = null;
     let quantityPerCarton: number | null = null;
+    let cartonSizes: number[] = [];
 
-    if (hasCartonsCount || hasPerCarton) {
+    if (hasCartonSizes) {
+      if (hasCartonsCount || hasPerCarton) {
+        throw new BadRequestException(
+          apiError(ErrorCode.STOCK_INVALID_CARTONS),
+        );
+      }
+      if (
+        !Array.isArray(dto.cartonSizes) ||
+        dto.cartonSizes.length < 1 ||
+        dto.cartonSizes.length > 500
+      ) {
+        throw new BadRequestException(
+          apiError(ErrorCode.STOCK_INVALID_CARTONS),
+        );
+      }
+      cartonSizes = dto.cartonSizes.map((size) => Number(size));
+      if (
+        cartonSizes.some(
+          (size) =>
+            !Number.isInteger(size) ||
+            size < 1 ||
+            size > STOCK_QUANTITY_MAX,
+        ) ||
+        cartonSizes.reduce((sum, size) => sum + size, 0) !== quantity
+      ) {
+        throw new BadRequestException(
+          apiError(ErrorCode.STOCK_INVALID_CARTONS),
+        );
+      }
+      cartonsCount = cartonSizes.length;
+      quantityPerCarton = cartonSizes.every((size) => size === cartonSizes[0])
+        ? cartonSizes[0]
+        : null;
+    } else if (hasCartonsCount || hasPerCarton) {
       if (hasCartonsCount !== hasPerCarton) {
         throw new BadRequestException(
           apiError(ErrorCode.STOCK_INVALID_CARTONS),
@@ -247,6 +301,7 @@ export class StockService {
         !Number.isInteger(cartonsCount) ||
         !Number.isInteger(quantityPerCarton) ||
         cartonsCount < 1 ||
+        cartonsCount > 500 ||
         quantityPerCarton < 1 ||
         cartonsCount * quantityPerCarton !== quantity
       ) {
@@ -254,6 +309,10 @@ export class StockService {
           apiError(ErrorCode.STOCK_INVALID_CARTONS),
         );
       }
+      cartonSizes = Array.from(
+        { length: cartonsCount },
+        () => quantityPerCarton as number,
+      );
     }
 
     const note = this.normalizeText(dto.note);
@@ -275,24 +334,32 @@ export class StockService {
     );
 
     const cartons: StockCarton[] = [];
-    if (cartonsCount && quantityPerCarton) {
-      const rows = Array.from({ length: cartonsCount }, (_, index) =>
+    if (cartonsCount && cartonSizes.length > 0) {
+      const rows = cartonSizes.map((pieces, index) =>
         manager.create(StockCarton, {
           receiptId: receipt.id,
           variantId,
           code: `CARTON-${String(index + 1).padStart(3, '0')}`,
           position: index + 1,
-          quantityInitial: quantityPerCarton,
-          quantityRemaining: quantityPerCarton,
+          quantityInitial: pieces,
+          quantityRemaining: pieces,
         }),
       );
       const saved = await manager.save(StockCarton, rows);
       cartons.push(...saved);
     }
 
-    const details = cartonsCount
-      ? `${invoiceNumber} · ${cartonsCount} × ${quantityPerCarton} pcs`
-      : `${invoiceNumber} · ${quantity} pcs`;
+    let details = `${invoiceNumber} · ${quantity} pcs`;
+    if (cartonsCount && quantityPerCarton !== null) {
+      details = `${invoiceNumber} · ${cartonsCount} × ${quantityPerCarton} pcs`;
+    } else if (cartonsCount && cartonSizes.length > 0) {
+      const shown = cartonSizes.slice(0, 8).join(' + ');
+      const more =
+        cartonSizes.length > 8
+          ? ` + … (${cartonSizes.length - 8} more)`
+          : '';
+      details = `${invoiceNumber} · ${cartonsCount} cartons: ${shown}${more} pcs`;
+    }
 
     return { receipt, cartons, details };
   }
@@ -992,6 +1059,80 @@ export class StockService {
   }
 
   /* ───────────────────────── order hooks ───────────────────────── */
+
+  /**
+   * Returns the carton/lot allocations recorded when order items were consumed.
+   * Used by the admin order drawer so staff can see which carton each item came from.
+   */
+  async getOrderItemAllocations(orderItemIds: string[]) {
+    const ids = [...new Set(orderItemIds.filter(Boolean))];
+    const byOrderItem = new Map<string, OrderItemAllocationView[]>();
+    if (!ids.length) return byOrderItem;
+
+    const allocations = await this._allocationRepo.find({
+      where: { orderItemId: In(ids) },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+    if (!allocations.length) return byOrderItem;
+
+    const receiptIds = [...new Set(allocations.map((allocation) => allocation.receiptId))];
+    const cartonIds = [
+      ...new Set(
+        allocations
+          .map((allocation) => allocation.cartonId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const [receipts, cartons] = await Promise.all([
+      this._receiptRepo.find({ where: { id: In(receiptIds) } }),
+      cartonIds.length
+        ? this._cartonRepo.find({ where: { id: In(cartonIds) } })
+        : Promise.resolve([] as StockCarton[]),
+    ]);
+    const receiptsById = new Map(receipts.map((receipt) => [receipt.id, receipt]));
+    const cartonsById = new Map(cartons.map((carton) => [carton.id, carton]));
+
+    // Present allocations in the same FIFO order they were consumed:
+    // oldest lot first, then carton position inside that lot.
+    const time = (value: Date | string | null | undefined) =>
+      value ? new Date(value).getTime() : 0;
+    allocations.sort((a, b) => {
+      const receiptA = receiptsById.get(a.receiptId);
+      const receiptB = receiptsById.get(b.receiptId);
+      return (
+        time(receiptA?.receivedAt) - time(receiptB?.receivedAt) ||
+        time(receiptA?.createdAt) - time(receiptB?.createdAt) ||
+        (receiptA?.id ?? '').localeCompare(receiptB?.id ?? '') ||
+        (a.cartonId ? (cartonsById.get(a.cartonId)?.position ?? 0) : 0) -
+          (b.cartonId ? (cartonsById.get(b.cartonId)?.position ?? 0) : 0) ||
+        time(a.createdAt) - time(b.createdAt) ||
+        a.id.localeCompare(b.id)
+      );
+    });
+
+    for (const allocation of allocations) {
+      if (!allocation.orderItemId) continue;
+      const receipt = receiptsById.get(allocation.receiptId) ?? null;
+      const carton = allocation.cartonId
+        ? (cartonsById.get(allocation.cartonId) ?? null)
+        : null;
+      const list = byOrderItem.get(allocation.orderItemId) ?? [];
+      list.push({
+        id: allocation.id,
+        quantity: allocation.quantity,
+        cartonCode: carton?.code ?? null,
+        cartonPosition: carton?.position ?? null,
+        receiptId: allocation.receiptId,
+        receiptKind: receipt?.kind ?? null,
+        supplierInvoiceNumber: receipt?.supplierInvoiceNumber ?? null,
+        invoiceDate: receipt?.invoiceDate ?? null,
+        createdAt: allocation.createdAt,
+        returnedAt: allocation.returnedAt,
+      });
+      byOrderItem.set(allocation.orderItemId, list);
+    }
+    return byOrderItem;
+  }
 
   /**
    * Consumes stock for an order item FIFO and records what was used.

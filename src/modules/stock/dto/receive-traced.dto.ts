@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -40,7 +43,8 @@ export class ReceiveTracedDto {
     example: 10,
     minimum: 1,
     maximum: 500,
-    description: 'Number of cartons. Must be paired with quantityPerCarton.',
+    description:
+      'Number of equally sized cartons. Must be paired with quantityPerCarton and cannot be combined with cartonSizes.',
   })
   @IsOptional()
   @Type(() => Number)
@@ -54,7 +58,7 @@ export class ReceiveTracedDto {
     minimum: 1,
     maximum: STOCK_QUANTITY_MAX,
     description:
-      'Pieces per carton. cartonsCount × quantityPerCarton must equal quantity.',
+      'Pieces per carton for equally sized cartons. cartonsCount × quantityPerCarton must equal quantity.',
   })
   @IsOptional()
   @Type(() => Number)
@@ -62,6 +66,22 @@ export class ReceiveTracedDto {
   @Min(1)
   @Max(STOCK_QUANTITY_MAX)
   quantityPerCarton?: number;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    example: [40, 40, 10],
+    description:
+      'Manual carton split: pieces in each carton in FIFO order. The sum must equal quantity. Cannot be combined with cartonsCount/quantityPerCarton.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @Type(() => Number)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(STOCK_QUANTITY_MAX, { each: true })
+  cartonSizes?: number[];
 
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()

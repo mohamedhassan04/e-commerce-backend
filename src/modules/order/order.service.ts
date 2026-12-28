@@ -49,7 +49,10 @@ import {
   isPickupShippingMethod,
 } from 'src/modules/shipping/enums/shipping.enums';
 import { OrderShipment } from 'src/modules/shipping/entities/order-shipment.entity';
-import { StockService } from 'src/modules/stock/stock.service';
+import {
+  StockService,
+  type OrderItemAllocationView,
+} from 'src/modules/stock/stock.service';
 
 @Injectable()
 export class OrderService {
@@ -134,6 +137,24 @@ export class OrderService {
       }
     }
     return orders;
+  }
+
+  /**
+   * Adds the FIFO carton/lot source of each order item. Only used for admin
+   * responses so customers never see internal warehouse carton locations.
+   */
+  private async attachOrderItemAllocations(orders: Order[]): Promise<void> {
+    const items = orders.flatMap((order) => order.items ?? []);
+    if (!items.length) return;
+
+    const allocationsByItem = await this.stockService.getOrderItemAllocations(
+      items.map((item) => item.id),
+    );
+    for (const item of items) {
+      (
+        item as OrderItem & { allocations?: OrderItemAllocationView[] }
+      ).allocations = allocationsByItem.get(item.id) ?? [];
+    }
   }
 
   private async buildInvoiceData(
@@ -979,6 +1000,7 @@ export class OrderService {
         .filter((order): order is Order => Boolean(order));
     }
     await this.attachOrderProductTranslations(data);
+    await this.attachOrderItemAllocations(data);
 
     return {
       message: 'Orders retrieved successfully.',
@@ -1020,6 +1042,9 @@ export class OrderService {
     }
 
     await this.attachOrderProductTranslations([order]);
+    if (isAdmin) {
+      await this.attachOrderItemAllocations([order]);
+    }
 
     return {
       message: 'Order retrieved successfully.',

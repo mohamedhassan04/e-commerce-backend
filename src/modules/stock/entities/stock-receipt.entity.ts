@@ -9,8 +9,9 @@ import { StockReceiptKind } from '../enums/stock.enums';
  * UNTRACED lots are simple stock additions without an invoice (including the
  * stock that existed before stock tracking was introduced).
  *
- * FIFO consumption always uses `receivedAt` (the invoice date for traced
- * lots, the creation time for untraced lots) and then creation order.
+ * `invoiceDate` is the supplier document date. FIFO consumption and the
+ * "received" date always use `receivedAt`, the moment the admin created the
+ * receive, then creation order.
  */
 @Entity('tb_stock_receipts')
 @Index('IDX_tb_stock_receipts_variant_fifo', [
