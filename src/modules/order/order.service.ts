@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   HttpStatus,
   Injectable,
   Logger,
@@ -9,12 +10,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  timingSafeEqual,
-} from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderShippingAddress } from './entities/order-shipping-address.entity';
@@ -53,6 +49,7 @@ import {
   isPickupShippingMethod,
 } from 'src/modules/shipping/enums/shipping.enums';
 import { OrderShipment } from 'src/modules/shipping/entities/order-shipment.entity';
+import { StockService } from 'src/modules/stock/stock.service';
 
 @Injectable()
 export class OrderService {
@@ -69,13 +66,16 @@ export class OrderService {
     private readonly configService: ConfigService,
     private readonly invoicePdfService: InvoicePdfService,
     private readonly shippingService: ShippingService,
+    private readonly stockService: StockService,
   ) {}
 
   private createGuestTrackingUrl(token: string): string {
     const configuredFrontendUrl =
       this.configService.get<string>('FRONTEND_PATH');
     if (!configuredFrontendUrl) {
-      throw new Error('FRONTEND_PATH must be configured for guest order tracking.');
+      throw new Error(
+        'FRONTEND_PATH must be configured for guest order tracking.',
+      );
     }
     const frontendBase = new URL(configuredFrontendUrl);
     const isDevelopment =
@@ -86,10 +86,14 @@ export class OrderService {
       frontendBase.hostname === '127.0.0.1' ||
       frontendBase.hostname === '::1';
     if (frontendBase.protocol !== 'https:' && !(isDevelopment && isLocalHost)) {
-      throw new Error('Guest tracking requires an HTTPS frontend URL outside development.');
+      throw new Error(
+        'Guest tracking requires an HTTPS frontend URL outside development.',
+      );
     }
     if (!isDevelopment && isLocalHost) {
-      throw new Error('FRONTEND_PATH must use the public domain outside development.');
+      throw new Error(
+        'FRONTEND_PATH must use the public domain outside development.',
+      );
     }
 
     const trackingUrl = new URL('/guest-order', frontendBase);
@@ -265,31 +269,27 @@ export class OrderService {
     const requiresAddress =
       createOrderDto.shippingMethod === ShippingMethod.PACKETA_HOME;
 
-    if (requiresAddress && !createOrderDto.addressId && !createOrderDto.manualAddress) {
-      throw new BadRequestException(
-        apiError(ErrorCode.ORDER_ADDRESS_REQUIRED),
-      );
+    if (
+      requiresAddress &&
+      !createOrderDto.addressId &&
+      !createOrderDto.manualAddress
+    ) {
+      throw new BadRequestException(apiError(ErrorCode.ORDER_ADDRESS_REQUIRED));
     }
 
     if (createOrderDto.addressId && createOrderDto.manualAddress) {
-      throw new BadRequestException(
-        apiError(ErrorCode.ORDER_ADDRESS_CONFLICT),
-      );
+      throw new BadRequestException(apiError(ErrorCode.ORDER_ADDRESS_CONFLICT));
     }
 
     const manualPhoneNumber =
       createOrderDto.phoneNumber ?? createOrderDto.manualAddress?.phoneNumber;
 
     if (!createOrderDto.phoneNumberId && !manualPhoneNumber) {
-      throw new BadRequestException(
-        apiError(ErrorCode.ORDER_PHONE_REQUIRED),
-      );
+      throw new BadRequestException(apiError(ErrorCode.ORDER_PHONE_REQUIRED));
     }
 
     if (createOrderDto.phoneNumberId && manualPhoneNumber) {
-      throw new BadRequestException(
-        apiError(ErrorCode.ORDER_PHONE_CONFLICT),
-      );
+      throw new BadRequestException(apiError(ErrorCode.ORDER_PHONE_CONFLICT));
     }
 
     const shippingMethod = createOrderDto.shippingMethod;
@@ -405,7 +405,13 @@ export class OrderService {
 
       let total = 0;
       const orderItems: OrderItem[] = [];
-      const weightEntries: Array<{ weightGrams: number; quantity: number }> = [];
+      const weightEntries: Array<{ weightGrams: number; quantity: number }> =
+        [];
+      const stockConsumptions: Array<{
+        variant: ProductVariant;
+        orderItem: OrderItem;
+        quantity: number;
+      }> = [];
 
       for (const item of createOrderDto.items) {
         const variant = await queryRunner.manager
@@ -433,9 +439,6 @@ export class OrderService {
           );
         }
 
-        variant.stock -= item.quantity;
-        await queryRunner.manager.save(ProductVariant, variant);
-
         const originalPrice = Number(variant.price) || 0;
         const unitPrice = applyDiscount(
           originalPrice,
@@ -455,6 +458,11 @@ export class OrderService {
           productVariant: variant,
         });
         orderItems.push(orderItem);
+        stockConsumptions.push({
+          variant,
+          orderItem,
+          quantity: item.quantity,
+        });
       }
 
       total = Math.round(total * 100) / 100;
@@ -491,11 +499,34 @@ export class OrderService {
           : null,
         guestTrackingExpiresAt,
         guestTrackingRevokedAt: null,
-        items: orderItems,
         shippingAddress,
       });
 
       await queryRunner.manager.save(Order, order);
+
+      // Persist the items explicitly so their generated ids are available to
+      // the FIFO stock allocations (cascade inserts do not hydrate the ids on
+      // the original instances).
+      for (const orderItem of orderItems) {
+        orderItem.order = { id: order.id } as Order;
+      }
+      await queryRunner.manager.save(OrderItem, orderItems);
+      order.items = orderItems;
+
+      // Consume stock FIFO after the order items exist so each carton/lot
+      // allocation can reference its order item and be restored on cancel.
+      for (const consumption of stockConsumptions) {
+        await this.stockService.consumeForOrder(
+          queryRunner.manager,
+          consumption.variant,
+          consumption.quantity,
+          {
+            orderId: order.id,
+            orderItemId: consumption.orderItem.id,
+            orderNumber: order.orderNumber,
+          },
+        );
+      }
 
       const shipment = this.shippingService.buildShipmentEntity(
         queryRunner.manager,
@@ -548,7 +579,10 @@ export class OrderService {
             clientName: customerName,
             totalTTC: orderTotal,
             ...(guestTrackingToken
-              ? { guestTrackingUrl: this.createGuestTrackingUrl(guestTrackingToken) }
+              ? {
+                  guestTrackingUrl:
+                    this.createGuestTrackingUrl(guestTrackingToken),
+                }
               : {}),
           },
           adminData,
@@ -557,6 +591,11 @@ export class OrderService {
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();
+      if (!(error instanceof HttpException)) {
+        this.logger.error(
+          `createOrder failed: ${error instanceof Error ? error.stack : String(error)}`,
+        );
+      }
       throw error;
     } finally {
       await queryRunner.release();
@@ -579,7 +618,9 @@ export class OrderService {
     };
   }
 
-  async getInvoicePdf(orderId: string): Promise<{ filename: string; content: Buffer }> {
+  async getInvoicePdf(
+    orderId: string,
+  ): Promise<{ filename: string; content: Buffer }> {
     let storedInvoice = await this.invoiceRepo.findOne({
       where: { order: { id: orderId } },
     });
@@ -769,9 +810,7 @@ export class OrderService {
         where: { id: dto.productVariantId },
       });
     if (!variant) {
-      throw new NotFoundException(
-        apiError(ErrorCode.ORDER_OPTION_UNAVAILABLE),
-      );
+      throw new NotFoundException(apiError(ErrorCode.ORDER_OPTION_UNAVAILABLE));
     }
 
     return {
@@ -901,7 +940,9 @@ export class OrderService {
     if (query.orderNumber) {
       const orderNumber = `%${query.orderNumber}%`;
       idQuery.andWhere('order.orderNumber ILIKE :orderNumber', { orderNumber });
-      countQuery.andWhere('order.orderNumber ILIKE :orderNumber', { orderNumber });
+      countQuery.andWhere('order.orderNumber ILIKE :orderNumber', {
+        orderNumber,
+      });
     }
 
     if (query.status) {
@@ -1110,11 +1151,7 @@ export class OrderService {
 
   // @desc Cancel an order at any stage
   // @route PATCH /order/:id/cancel
-  async cancelOrder(
-    orderId: string,
-    userId: string | null,
-    isAdmin = false,
-  ) {
+  async cancelOrder(orderId: string, userId: string | null, isAdmin = false) {
     const query = this._orderRepo
       .createQueryBuilder('order')
       .withDeleted()
@@ -1173,17 +1210,14 @@ export class OrderService {
       }
 
       for (const item of order.items) {
-        const variant = await queryRunner.manager
-          .createQueryBuilder(ProductVariant, 'variant')
-          .withDeleted()
-          .setLock('pessimistic_write')
-          .where('variant.id = :id', { id: item.productVariant.id })
-          .getOne();
-
-        if (variant) {
-          variant.stock += item.quantity;
-          await queryRunner.manager.save(ProductVariant, variant);
-        }
+        if (!item.productVariant) continue;
+        await this.stockService.restoreForOrderItem(queryRunner.manager, {
+          orderId: order.id,
+          orderItemId: item.id,
+          variantId: item.productVariant.id,
+          quantity: item.quantity,
+          orderNumber: order.orderNumber,
+        });
       }
 
       await queryRunner.commitTransaction();

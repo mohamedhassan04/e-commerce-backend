@@ -8,6 +8,7 @@ import { PromoPopupModule } from 'src/modules/promo-popup/promo-popup.module';
 import { PromoSectionModule } from 'src/modules/promo-section/promo-section.module';
 import { ShippingModule } from 'src/modules/shipping/shipping.module';
 import { StatsModule } from 'src/modules/stats/stats.module';
+import { StockModule } from 'src/modules/stock/stock.module';
 import { UsersModule } from 'src/modules/users/users.module';
 import { WithdrawModule } from 'src/modules/withdraw/withdraw.module';
 
@@ -15,6 +16,7 @@ export const AllModules = [
   AuthenticationModule,
   UsersModule,
   ProductModule,
+  StockModule,
   CategoryModule,
   OrderModule,
   HeroSectionModule,

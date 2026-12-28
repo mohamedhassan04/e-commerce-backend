@@ -36,17 +36,29 @@ export class ProductService {
   ) {}
 
   private async attachProductTranslations<T extends Product>(products: T[]) {
-    const translatedProducts = await this._translationService.attach('product', products);
+    const translatedProducts = await this._translationService.attach(
+      'product',
+      products,
+    );
     const categories = Array.from(
       new Map(
-        products.filter((product) => product.category).map((product) => [product.category.id, product.category]),
+        products
+          .filter((product) => product.category)
+          .map((product) => [product.category.id, product.category]),
       ).values(),
     );
-    const translatedCategories = await this._translationService.attach('category', categories);
-    const categoriesById = new Map(translatedCategories.map((category) => [category.id, category]));
+    const translatedCategories = await this._translationService.attach(
+      'category',
+      categories,
+    );
+    const categoriesById = new Map(
+      translatedCategories.map((category) => [category.id, category]),
+    );
     return translatedProducts.map((product) => ({
       ...product,
-      category: product.category ? categoriesById.get(product.category.id) : product.category,
+      category: product.category
+        ? categoriesById.get(product.category.id)
+        : product.category,
     }));
   }
 
@@ -115,23 +127,32 @@ export class ProductService {
         }),
       );
       await this._translationService.save(
-        'product', savedProduct.id, createProductDto.translations ?? {},
+        'product',
+        savedProduct.id,
+        createProductDto.translations ?? {},
         queryRunner.manager.getRepository(ContentTranslation),
       );
 
+      let savedVariants: ProductVariant[] = [];
       if (createProductDto.variants?.length) {
+        // Variants always start at 0 stock. Stock is received only from the
+        // Stock page (with invoice traceability or as an untraced lot) so the
+        // FIFO ledger stays the single source of truth.
         const variants = createProductDto.variants.map((v, index) =>
           queryRunner.manager.create(ProductVariant, {
             size: v.size,
             price: v.price,
-            stock: v.stock ?? 0,
+            stock: 0,
             sku: v.sku,
             weightGrams: v.weightGrams ?? 0,
             order: index,
             product: savedProduct,
           }),
         );
-        await queryRunner.manager.save(ProductVariant, variants);
+        savedVariants = await queryRunner.manager.save(
+          ProductVariant,
+          variants,
+        );
       }
 
       if (files?.length) {
@@ -153,6 +174,11 @@ export class ProductService {
       return {
         message: 'Product created successfully.',
         HttpStatus: HttpStatus.CREATED,
+        data: {
+          id: savedProduct.id,
+          name: savedProduct.name,
+          variantIds: savedVariants.map((variant) => variant.id),
+        },
       };
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -217,7 +243,9 @@ export class ProductService {
 
       await queryRunner.manager.save(Product, product);
       await this._translationService.save(
-        'product', product.id, updateProductDto.translations,
+        'product',
+        product.id,
+        updateProductDto.translations,
         queryRunner.manager.getRepository(ContentTranslation),
       );
 
@@ -241,7 +269,8 @@ export class ProductService {
             matchedIncoming.add(i);
             match.size = v.size;
             match.price = v.price;
-            match.stock = v.stock ?? 0;
+            // Existing variants keep their stock: it is owned by the stock
+            // ledger and only changes through the Stock page.
             match.sku = v.sku;
             match.weightGrams = v.weightGrams ?? 0;
             match.order = i;
@@ -261,7 +290,7 @@ export class ProductService {
             const variant = queryRunner.manager.create(ProductVariant, {
               size: v.size,
               price: v.price,
-              stock: v.stock ?? 0,
+              stock: 0,
               sku: v.sku,
               weightGrams: v.weightGrams ?? 0,
               order: i,
@@ -424,7 +453,9 @@ export class ProductService {
 
     const total = await countQb.getCount();
 
-    const data = await this.attachProductTranslations(this.attachRatings(raw.entities, raw.raw));
+    const data = await this.attachProductTranslations(
+      this.attachRatings(raw.entities, raw.raw),
+    );
 
     const formattedData = formatProductImages(data);
 
@@ -530,7 +561,9 @@ export class ProductService {
 
     const total = await countQb.getCount();
 
-    const data = await this.attachProductTranslations(this.attachRatings(raw.entities, raw.raw));
+    const data = await this.attachProductTranslations(
+      this.attachRatings(raw.entities, raw.raw),
+    );
 
     const formattedData = formatProductImages(data);
 
@@ -613,7 +646,9 @@ export class ProductService {
       .take(8)
       .getRawAndEntities();
 
-    const products = await this.attachProductTranslations(this.attachRatings(data.entities, data.raw));
+    const products = await this.attachProductTranslations(
+      this.attachRatings(data.entities, data.raw),
+    );
 
     const formattedData = formatProductImages(products);
 

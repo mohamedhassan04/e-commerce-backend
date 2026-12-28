@@ -62,7 +62,9 @@ export class ProductController {
   ) {
     const createProductDto = {
       ...body,
-      translations: body.translations ? JSON.parse(body.translations) : undefined,
+      translations: body.translations
+        ? JSON.parse(body.translations)
+        : undefined,
       variants: body.variants ? JSON.parse(body.variants) : undefined,
     };
     return this.productService.createProduct(createProductDto, files);
@@ -177,7 +179,9 @@ export class ProductController {
           ? Number(body.discountPercent)
           : undefined,
       variants: body.variants ? JSON.parse(body.variants) : undefined,
-      translations: body.translations ? JSON.parse(body.translations) : undefined,
+      translations: body.translations
+        ? JSON.parse(body.translations)
+        : undefined,
     };
 
     return this.productService.updateProduct(

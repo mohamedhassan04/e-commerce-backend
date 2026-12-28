@@ -32,18 +32,6 @@ export class CreateProductVariantDto {
   price: number;
 
   @ApiPropertyOptional({
-    type: 'number',
-    example: 100,
-    description: 'Stock quantity for this variant',
-    default: 0,
-  })
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Type(() => Number)
-  stock?: number;
-
-  @ApiPropertyOptional({
     type: 'string',
     example: 'SHOE-38-BLK',
     description: 'Stock keeping unit for this variant',

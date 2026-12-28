@@ -8,7 +8,14 @@ import { ProductImage } from './entities/product-image.entity';
 import { ProductRating } from './entities/product-rating.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Product, ProductImage, ProductVariant, ProductRating])],
+  imports: [
+    TypeOrmModule.forFeature([
+      Product,
+      ProductImage,
+      ProductVariant,
+      ProductRating,
+    ]),
+  ],
   controllers: [ProductController],
   providers: [ProductService],
 })
